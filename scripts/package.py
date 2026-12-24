@@ -10,6 +10,7 @@ import plistlib
 import shutil
 import subprocess
 import sys
+import tarfile
 import tempfile
 from pathlib import Path
 
@@ -34,6 +35,13 @@ def licenses(packages):
         out.append(f"\n{'=' * 80}\n{p['name']} {p['version']}: {p['license']}\n{p['repository'] or ''}\n")
         out += [f"\n--- {f.name}\n{f.read_text(encoding='utf-8', errors='replace')}" for f in texts]
     return "".join(out)
+
+
+def nobody(entry):
+    """An archive normally says who packed it: the name of the account on that computer."""
+    entry.uid = entry.gid = 0
+    entry.uname = entry.gname = ""
+    return entry
 
 
 def mac_app(folder, version):
@@ -72,7 +80,12 @@ def main(name, programs):
         if name.startswith("macos"):
             mac_app(folder, version)
         (folder / "LICENSES-LIBRARIES.txt").write_text(licenses(meta["packages"]), encoding="utf-8")
-        done = shutil.make_archive(str(dist / folder.name), "zip" if windows else "gztar", t, folder.name)
+        if windows:
+            done = shutil.make_archive(str(dist / folder.name), "zip", t, folder.name)
+        else:
+            done = str(dist / f"{folder.name}.tar.gz")
+            with tarfile.open(done, "w:gz") as archive:
+                archive.add(folder, folder.name, filter=nobody)
     with tempfile.TemporaryDirectory() as t:
         shutil.unpack_archive(done, t)
         program = Path(t) / Path(folder.name) / ("restitcher" + end)
