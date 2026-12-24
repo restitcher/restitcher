@@ -1,0 +1,408 @@
+//! The Ink/Stitch plugin, run as a plugin.
+use restitcher_core::{kit, plugin::Plugin};
+use embroidery_intent::*;
+use std::path::{Path, PathBuf};
+
+fn plugin() -> Plugin {
+    Plugin::load(Path::new(env!("CARGO_BIN_EXE_restitcher-plugin-inkstitch"))).unwrap()
+}
+fn sample() -> PathBuf {
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tests/synthetic/shapes.svg")
+}
+fn svg(folder: &Path, body: &str) -> PathBuf {
+    let file = folder.join("a.svg");
+    let head = "<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:inkstitch=\"http://inkstitch.org/namespace\" width=\"50mm\" height=\"50mm\" viewBox=\"0 0 50 50\">";
+    std::fs::write(&file, format!("{head}{body}</svg>")).unwrap();
+    file
+}
+
+#[test]
+fn reads_shapes_and_settings() {
+    let doc = plugin().read(&sample()).unwrap();
+    assert_eq!(doc.warnings, []);
+    let o = doc.objects.unwrap();
+    let ids: Vec<&str> = o.iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(ids, ["ring", "wave", "arch", "stroke-satin", "box", "box-2"]);
+    let [ring, wave, arch, line, boxed, _] = o.as_slice() else { panic!() };
+
+    assert_eq!(ring.areas.len(), 1);
+    assert_eq!(ring.areas[0].holes, ["M 13,17 L 31,17 L 31,28 L 13,28 Z"]);
+    assert_eq!(ring.stitch.as_ref().unwrap().angle_deg, Some(30.0));
+    assert_eq!(ring.entry, Some([4.0, 22.0]));
+    let Some(Underlays::List(u)) = &ring.underlay else { panic!() };
+    assert_eq!(u.iter().map(|u| u.angle_deg.unwrap()).collect::<Vec<_>>(), [75.0, 120.0]);
+
+    assert_eq!(wave.after, Some(After::Trim));
+    // The rungs are drawn first and in between, and are still told apart from the rails.
+    assert!(arch.rails.as_ref().unwrap()[0].starts_with("M 48,42 C"));
+    assert_eq!((arch.rungs.len(), arch.rungs[0]), (3, [[51.8091, 32.3195], [57.7103, 35.6916]]));
+    assert_eq!(arch.stitch.as_ref().unwrap().pull_mm, Some([0.2, 0.1]));
+    assert_eq!(arch.ext["inkstitch"]["random_width_increase_percent"], "5");
+    assert_eq!(line.width_mm, Some(3.0));
+    assert_eq!(boxed.underlay, Some(Underlays::List(vec![])));
+}
+
+#[test]
+fn nothing_changes_on_the_way_back() {
+    let d = tempfile::tempdir().unwrap();
+    let out = kit::round_trip(&plugin(), &sample(), d.path()).unwrap();
+    assert_eq!(out.failed, Vec::<String>::new());
+}
+
+#[test]
+fn automatic_values_become_numbers_with_a_warning() {
+    let d = tempfile::tempdir().unwrap();
+    let mut doc = plugin().read(&sample()).unwrap();
+    let auto = Size::Auto { auto: true, value: Some(0.41), scale: Some(0.9) };
+    doc.objects.as_mut().unwrap()[2].stitch.as_mut().unwrap().spacing_mm = Some(auto);
+    let file = d.path().join("b.svg");
+    let w = plugin().write(&doc, &file).unwrap();
+    assert_eq!((w.len(), w[0].code.as_str(), w[0].severity), (1, "auto-became-fixed", Severity::Changed));
+    assert!(std::fs::read_to_string(file).unwrap().contains("zigzag_spacing_mm=\"0.41\""));
+}
+
+#[test]
+fn says_what_it_leaves_out() {
+    let d = tempfile::tempdir().unwrap();
+    let body = "<text id=\"t\">Hi</text><path d=\"M 1,1 L 9,9\" fill=\"none\"/>\
+                <path id=\"r\" fill=\"none\" stroke=\"red\" d=\"M 1,1 L 9,9\" inkstitch:running_stitch_length_mm=\"two\"/>";
+    let doc = plugin().read(&svg(d.path(), body)).unwrap();
+    let codes: Vec<&str> = doc.warnings.iter().map(|w| w.code.as_str()).collect();
+    assert_eq!(codes, ["text-left-out", "no-thread", "bad-number"]);
+    assert_eq!(doc.objects.unwrap()[0].stitch.as_ref().unwrap().length_mm, Some(Size::Fixed(2.5)));
+}
+
+#[test]
+fn names_with_special_characters_and_broken_files() {
+    let d = tempfile::tempdir().unwrap();
+    let mut doc = plugin().read(&sample()).unwrap();
+    doc.objects.as_mut().unwrap()[0].id = "a \"b\" <c> & d".into();
+    let file = d.path().join("b.svg");
+    plugin().write(&doc, &file).unwrap();
+    assert_eq!(plugin().read(&file).unwrap().objects.unwrap()[0].id, "a \"b\" <c> & d");
+    for bad in ["<svg", "<html/>", ""] {
+        let file = d.path().join("bad.svg");
+        std::fs::write(&file, bad).unwrap();
+        assert!(plugin().read(&file).is_err());
+    }
+}
+
+#[test]
+fn two_threads_that_look_the_same_are_still_changed() {
+    let d = tempfile::tempdir().unwrap();
+    let run = |id: &str, t: &str| serde_json::json!({"id": id, "type": "run", "thread": t, "path": "M 1,1 L 9,1", "after": "auto"});
+    let doc = serde_json::json!({"format": "embroidery-intent", "version": "1.0.0", "kind": "design", "source": {"format": "test"}, "warnings": [],
+        "palette": [{"id": "a", "hex": "#c0b085"}, {"id": "b", "hex": "#c0b085"}, {"id": "c", "hex": "#112233"}],
+        "objects": [run("o1", "a"), run("o2", "b"), run("o3", "c")]});
+    let text = doc.to_string();
+    let file = d.path().join("a.svg");
+    plugin().write(&parse(&text).unwrap(), &file).unwrap();
+    let doc = plugin().read(&file).unwrap();
+    assert_eq!(doc.objects.unwrap().iter().map(|o| o.after == Some(After::Stop)).collect::<Vec<_>>(), [true, false, false]);
+}
+
+/// Every number here was checked by sewing the same file with and without the setting in Ink/Stitch 3.
+#[test]
+fn finds_the_rails_when_rungs_stop_short() {
+    let d = tempfile::tempdir().unwrap();
+    // Three rungs end before the right rail. Only the last two cross both.
+    let body = "<path id=\"s\" fill=\"none\" stroke=\"red\" inkstitch:satin_column=\"True\" d=\"M 1,1 L 1,9 M 3,1 L 3,9 \
+                M 0.5,2 L 2.8,2 M 0.5,3 L 2.8,3 M 0.5,4 L 2.8,4 M 0.5,7 L 3.5,7 M 0.5,8 L 3.5,8\"/>";
+    let doc = plugin().read(&svg(d.path(), body)).unwrap();
+    let o = &doc.objects.unwrap()[0];
+    assert_eq!(o.rails, Some(["M 1,1 L 1,9".to_string(), "M 3,1 L 3,9".to_string()]));
+    assert_eq!(o.rungs.len(), 5);
+}
+
+#[test]
+fn rungs_end_on_the_rails_and_cross_them_in_the_file() {
+    let d = tempfile::tempdir().unwrap();
+    // One rung drawn backwards and too long, on curved rails.
+    let body = "<path id=\"s\" fill=\"none\" stroke=\"red\" inkstitch:satin_column=\"True\" \
+                d=\"M 1,1 C 4,0 8,0 11,1 M 1,5 C 4,4 8,4 11,5 M 6,6 L 6,-1\"/>";
+    let first = svg(d.path(), body);
+    let doc = plugin().read(&first).unwrap();
+    let rung = doc.objects.as_ref().unwrap()[0].rungs[0];
+    assert!((rung[0][1] - 0.25).abs() < 0.01 && (rung[1][1] - 4.25).abs() < 0.01, "{rung:?}");
+    let file = d.path().join("b.svg");
+    plugin().write(&doc, &file).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    let last: Vec<f64> = text.split(" M ").last().unwrap().split('"').next().unwrap().split([' ', ',', 'L']).filter_map(|v| v.parse().ok()).collect();
+    assert!(last[1] < 0.2 && last[3] > 4.3, "{last:?}");
+    assert_eq!(kit::round_trip(&plugin(), &first, d.path()).unwrap().failed, Vec::<String>::new());
+}
+
+/// "auto": the program sees to it that no thread shows between two shapes. Ink/Stitch only cuts where it is told to.
+#[test]
+fn automatic_cuts_are_made_where_a_thread_would_show() {
+    let d = tempfile::tempdir().unwrap();
+    let square = |id: &str, x: f64, thread: &str, after: &str| {
+        let x2 = x + 5.0;
+        serde_json::json!({"id": id, "type": "fill", "thread": thread, "after": after, "areas": [{"outline": format!("M {x},0 L {x2},0 L {x2},5 L {x},5 Z")}]})
+    };
+    // far, touching, another color, the last one
+    let objects = [square("a", 0.0, "t1", "auto"), square("b", 8.0, "t1", "auto"), square("c", 13.0, "t1", "auto"), square("d", 30.0, "t2", "auto")];
+    let doc = serde_json::json!({"format": "embroidery-intent", "version": "1.0.0", "kind": "design", "source": {"format": "test"}, "warnings": [],
+        "palette": [{"id": "t1", "hex": "#112233"}, {"id": "t2", "hex": "#445566"}], "objects": objects});
+    let doc = embroidery_intent::parse(&doc.to_string()).unwrap();
+    let file = d.path().join("a.svg");
+    plugin().write(&doc, &file).unwrap();
+    let cut: Vec<_> = plugin().read(&file).unwrap().objects.unwrap().iter().filter(|o| o.after == Some(After::Trim)).map(|o| o.id.clone()).collect();
+    assert_eq!(cut, ["a"]);
+
+    // Two islands in one object, 10 mm apart, and a third one close to the first: the nearest comes next.
+    let mut doc = doc;
+    let o = doc.objects.as_mut().unwrap();
+    o.truncate(1);
+    let more = ["M 15,0 L 20,0 L 20,5 L 15,5 Z", "M 0,5.5 L 5,5.5 L 5,9 L 0,9 Z"].map(|d| Area { outline: d.into(), holes: vec![] });
+    o[0].areas.extend(more);
+    let said = plugin().write(&doc, &file).unwrap();
+    assert!(said.iter().any(|w| w.code == "parts-separated"));
+    let parts: Vec<_> = plugin().read(&file).unwrap().objects.unwrap().iter().map(|o| (o.id.clone(), o.areas.len(), o.after)).collect();
+    assert_eq!(parts, [("a".into(), 1, Some(After::Trim)), ("a-part2".into(), 1, Some(After::Trim)), ("a-part3".into(), 1, None)]);
+}
+
+#[test]
+fn swapped_rails_change_places() {
+    let d = tempfile::tempdir().unwrap();
+    let of = |swap: &str| {
+        let body = format!(
+            "<path id=\"s\" fill=\"none\" stroke=\"red\" inkstitch:satin_column=\"True\" inkstitch:pull_compensation_percent=\"-67 0\" \
+             inkstitch:swap_satin_rails=\"{swap}\" d=\"M 0,0 L 20,0 M 0,5 L 20,5 M 10,0 L 10,5\"/>"
+        );
+        let file = svg(d.path(), &body);
+        assert_eq!(kit::round_trip(&plugin(), &file, d.path()).unwrap().failed, Vec::<String>::new());
+        let o = plugin().read(&file).unwrap().objects.unwrap().remove(0);
+        assert!(!format!("{:?}", o.ext).contains("swap"));
+        assert_eq!(o.stitch.unwrap().pull_percent, Some([-67.0, 0.0]));
+        (o.rails.unwrap()[0].clone(), o.rungs[0][0])
+    };
+    assert_eq!(of("False"), ("M 0,0 L 20,0".into(), [10.0, 0.0]));
+    assert_eq!(of("True"), ("M 0,5 L 20,5".into(), [10.0, 5.0]));
+}
+
+#[test]
+fn rungs_of_a_fan_move_apart() {
+    let d = tempfile::tempdir().unwrap();
+    // The lower rail ends at 20,20, where the last three rungs meet. The last one runs from end to end.
+    let body = "<path id=\"s\" fill=\"none\" stroke=\"red\" inkstitch:satin_column=\"True\" d=\"M 5,10 L 20,10 L 28,10 L 30,24 L 22,30 M 5,20 L 20,20 \
+                M 10,10 L 10,20 M 28,10 L 20,20 M 30,24 L 20,20 M 22,30 L 20,20\"/>";
+    let doc = plugin().read(&svg(d.path(), body)).unwrap();
+    assert_eq!(doc.objects.as_ref().unwrap()[0].rungs.len(), 4);
+    let file = d.path().join("b.svg");
+    plugin().write(&doc, &file).unwrap();
+    let again = plugin().read(&file).unwrap().objects.unwrap()[0].rungs.clone();
+    let ends: Vec<f64> = again.iter().map(|r| r[1][0]).collect();
+    assert!(again.len() == 3 && ends[0] == 10.0 && ends[2] < 19.9 && (0.1..0.3).contains(&(ends[2] - ends[1])), "{again:?}");
+    assert!((again[2][0][0] - 30.0).abs() < 0.01, "{again:?}");
+}
+
+#[test]
+fn two_rungs_longer_than_a_rail_get_a_third() {
+    let d = tempfile::tempdir().unwrap();
+    let count = |right: f64| {
+        let doc: Document = serde_json::from_value(serde_json::json!({
+            "format": "embroidery-intent", "version": "1.0.0", "kind": "design", "source": {"format": "test"}, "warnings": [],
+            "palette": [{"id": "t1", "hex": "#aa0000"}],
+            "objects": [{"id": "s", "type": "satin", "thread": "t1", "rails": [format!("M 5,5 L {right},5"), format!("M 5,15 L {right},15")],
+                         "rungs": [[[6.0, 5.0], [6.0, 15.0]], [[8.0, 5.0], [8.0, 15.0]]]}]})).unwrap();
+        let file = d.path().join("a.svg");
+        plugin().write(&doc, &file).unwrap();
+        plugin().read(&file).unwrap().objects.unwrap()[0].rungs.clone()
+    };
+    assert_eq!(count(30.0).len(), 2);
+    assert_eq!(count(10.0)[1], [[7.0, 5.0], [7.0, 15.0]]);
+}
+
+#[test]
+fn a_zigzag_line_is_a_satin_and_stays_a_zigzag_line() {
+    let d = tempfile::tempdir().unwrap();
+    let body = "<path id=\"z\" style=\"fill:none;stroke:#000;stroke-width:3\" d=\"M 5,5 L 40,5\" inkstitch:stroke_method=\"zigzag_stitch\" inkstitch:zigzag_spacing_mm=\"0.6\"/>";
+    let first = svg(d.path(), body);
+    let doc = plugin().read(&first).unwrap();
+    let o = &doc.objects.as_ref().unwrap()[0];
+    assert_eq!((o.kind, o.width_mm, o.stitch.as_ref().unwrap().spacing_mm.clone()), (ObjectKind::Satin, Some(3.0), Some(Size::Fixed(0.6))));
+    assert_eq!((&o.underlay, doc.warnings.len()), (&Some(Underlays::List(vec![])), 0));
+    let file = d.path().join("b.svg");
+    plugin().write(&doc, &file).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("stroke-width:3") && text.contains("zigzag_stitch") && !text.contains("satin_column"), "{text}");
+    assert_eq!(kit::round_trip(&plugin(), &first, d.path()).unwrap().failed, Vec::<String>::new());
+}
+
+#[test]
+fn a_blend_of_colors_is_sewn_and_kept() {
+    let d = tempfile::tempdir().unwrap();
+    // The colors come from another gradient, as Inkscape writes it.
+    let body = "<defs><linearGradient id=\"c\"><stop offset=\"0\" style=\"stop-color:#c02040\"/><stop offset=\"100%\" stop-color=\"#2040c0\"/></linearGradient>\
+                <linearGradient id=\"g\" xlink:href=\"#c\" xmlns:xlink=\"http://www.w3.org/1999/xlink\" gradientUnits=\"userSpaceOnUse\" x1=\"0\" y1=\"0\" x2=\"40\" y2=\"0\"/></defs>\
+                <path id=\"f\" transform=\"translate(5 5)\" style=\"fill:url(#g)\" d=\"M 0,0 H 40 V 20 H 0 Z\" inkstitch:fill_method=\"linear_gradient_fill\"/>";
+    let first = svg(d.path(), body);
+    let doc = plugin().read(&first).unwrap();
+    let o = &doc.objects.as_ref().unwrap()[0];
+    assert_eq!((doc.palette[0].hex.as_str(), o.stitch.as_ref().unwrap().angle_deg), ("#c02040", Some(90.0)));
+    let blend = &o.ext["inkstitch"]["gradient"];
+    assert_eq!(blend, &serde_json::json!({"from": [0.0, 0.0], "to": [1.0, 0.0], "stops": [[0.0, "#c02040"], [1.0, "#2040c0"]]}));
+    let file = d.path().join("b.svg");
+    plugin().write(&doc, &file).unwrap();
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("x1=\"5\" y1=\"5\" x2=\"45\" y2=\"5\"") && !text.contains("inkstitch:gradient"), "{text}");
+    assert_eq!(kit::round_trip(&plugin(), &first, d.path()).unwrap().failed, Vec::<String>::new());
+}
+
+#[test]
+fn stitches_placed_by_hand_stay_where_they_are() {
+    let d = tempfile::tempdir().unwrap();
+    let line = "fill=\"none\" stroke=\"red\" inkstitch:stroke_method=\"manual_stitch\"";
+    let body = format!(
+        "<path id=\"open\" {line} inkstitch:trim_after=\"True\" d=\"M 1,1 L 9,1 C 12,1 12,9 9,9\"/>\
+         <path id=\"closed\" {line} inkstitch:bean_stitch_repeats=\"1\" d=\"M 20,20 L 25,20 L 25,25 Z\"/>"
+    );
+    let first = svg(d.path(), &body);
+    let doc = plugin().read(&first).unwrap();
+    let list = doc.objects.as_ref().unwrap();
+    assert_eq!((list[0].kind, list[0].after), (ObjectKind::Manual, Some(After::Trim)));
+    assert_eq!(list[0].points, [[1.0, 1.0], [9.0, 1.0], [9.0, 9.0]]); // Ink/Stitch sews from node to node, also where the line bends
+    assert_eq!(list[1].points, [[20.0, 20.0], [25.0, 20.0], [25.0, 25.0], [20.0, 20.0]]);
+    assert_eq!(doc.warnings.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(), ["special-stitch"]); // sewn twice
+    let file = d.path().join("b.svg");
+    assert_eq!(plugin().write(&doc, &file).unwrap(), []);
+    let text = std::fs::read_to_string(&file).unwrap();
+    assert!(text.contains("stroke_method=\"manual_stitch\"") && text.contains("bean_stitch_repeats=\"1\"") && text.contains("d=\"M 1,1 L 9,1 L 9,9\""), "{text}");
+    assert_eq!(kit::round_trip(&plugin(), &first, d.path()).unwrap().failed, Vec::<String>::new());
+}
+
+#[test]
+fn rows_that_spread_out_follow_the_edge_or_go_round() {
+    let d = tempfile::tempdir().unwrap();
+    let body = "<rect id=\"spread\" width=\"30\" height=\"20\" inkstitch:row_spacing_mm=\"0.3\" inkstitch:end_row_spacing_mm=\"1.5\"/>\
+                <rect id=\"rings\" width=\"30\" height=\"20\" inkstitch:fill_method=\"contour_fill\" inkstitch:contour_strategy=\"1\" inkstitch:end_row_spacing_mm=\"9\"/>\
+                <rect id=\"round\" width=\"30\" height=\"20\" inkstitch:fill_method=\"circular_fill\" inkstitch:end_row_spacing_mm=\"2\"/>\
+                <rect id=\"other\" width=\"30\" height=\"20\" inkstitch:fill_method=\"meander_fill\"/>";
+    let first = svg(d.path(), body);
+    let doc = plugin().read(&first).unwrap();
+    let list = doc.objects.as_ref().unwrap();
+    let got: Vec<_> = list.iter().map(|o| o.stitch.as_ref().unwrap()).map(|s| (s.rows, s.spacing_end_mm)).collect();
+    assert_eq!(got, [(Some(Rows::Straight), Some(1.5)), (Some(Rows::Rings), None), (Some(Rows::Round), Some(2.0)), (None, None)]);
+    // What Ink/Stitch itself doesn't use, or nobody else has, stays its own.
+    assert_eq!(list[1].ext["inkstitch"], serde_json::json!({"contour_strategy": "1", "end_row_spacing_mm": "9"}).as_object().unwrap().clone());
+    assert_eq!(doc.warnings.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(), ["special-stitch"]);
+    let file = d.path().join("b.svg");
+    let mut bent = doc.clone();
+    bent.objects.as_mut().unwrap()[0].stitch.as_mut().unwrap().rows = Some(Rows::Bent);
+    let said = plugin().write(&bent, &file).unwrap();
+    assert_eq!(said.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(), ["rows-became-straight"]);
+    let text = std::fs::read_to_string(&file).unwrap();
+    for part in ["fill_method=\"contour_fill\"", "fill_method=\"circular_fill\"", "end_row_spacing_mm=\"1.5\"", "contour_strategy=\"1\""] {
+        assert!(text.contains(part), "{part}: {text}");
+    }
+    assert_eq!(kit::round_trip(&plugin(), &first, d.path()).unwrap().failed, Vec::<String>::new());
+}
+
+#[test]
+fn defaults_are_the_ones_ink_stitch_uses() {
+    let d = tempfile::tempdir().unwrap();
+    let body = "<path style=\"fill:none;stroke:#000;stroke-width:4\" inkstitch:satin_column=\"True\" d=\"M 5,5 L 40,5\" \
+                inkstitch:center_walk_underlay=\"True\" inkstitch:contour_underlay=\"True\" inkstitch:zigzag_underlay=\"True\"/>\
+                <path style=\"fill:#000\" d=\"M 5,15 H 40 V 40 H 5 Z\"/>";
+    let file = svg(d.path(), body);
+    let doc = plugin().read(&file).unwrap();
+    let o = doc.objects.as_ref().unwrap();
+    let Some(Underlays::List(u)) = &o[0].underlay else { panic!() };
+    assert_eq!((u[0].length_mm, u[0].repeats), (Some(3.0), Some(2)));
+    assert_eq!((u[1].length_mm, u[1].inset_mm), (Some(3.0), Some(0.4)));
+    assert_eq!((u[2].spacing_mm.clone(), u[2].inset_mm), (Some(Size::Fixed(3.0)), Some(0.2)));
+    let Some(Underlays::List(u)) = &o[1].underlay else { panic!() };
+    assert_eq!((u[0].angle_deg, u[0].spacing_mm.clone()), (Some(90.0), Some(Size::Fixed(0.75))));
+    // The page corner stays where it is: fill rows line up with it.
+    let out = d.path().join("b.svg");
+    plugin().write(&doc, &out).unwrap();
+    assert!(std::fs::read_to_string(out).unwrap().contains("viewBox=\"0 0 "));
+}
+
+#[test]
+fn special_stitches_are_kept_and_said_and_helper_lines_are_not_sewn() {
+    let d = tempfile::tempdir().unwrap();
+    let run = "fill=\"none\" stroke=\"red\"";
+    let body = format!(
+        "<path id=\"a\" {run} d=\"M 1,1 L 9,9\" inkstitch:running_stitch_length_mm=\"1.5 3.5\" inkstitch:repeats=\"0 2\" inkstitch:bean_stitch_repeats=\"0 3\"/>\
+         <path id=\"b\" d=\"M 1,1 L 9,1 L 9,9 Z\" inkstitch:fill_method=\"guided_fill\"/>\
+         <path id=\"guide\" {run} style=\"marker-start:url(#inkstitch-guide-line-marker)\" d=\"M 0,0 L 9,9\"/>\
+         <path id=\"c\" {run} d=\"M 1,1 L 9,1 M 1,5 L 9,5\" inkstitch:stroke_method=\"ripple_stitch\"/>"
+    );
+    let file = svg(d.path(), &body);
+    let doc = plugin().read(&file).unwrap();
+    let codes: Vec<&str> = doc.warnings.iter().map(|w| w.code.as_str()).collect();
+    let pattern = "pattern-simplified";
+    assert_eq!(codes, [pattern, pattern, pattern, "special-stitch", "helper-left-out", "special-stitch", "ripple-taken-apart"]);
+    let ids: Vec<&str> = doc.objects.as_ref().unwrap().iter().map(|o| o.id.as_str()).collect();
+    assert_eq!(ids, ["a", "b", "c", "c-2"]);
+
+    let out = d.path().join("b.svg");
+    plugin().write(&doc, &out).unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
+    for kept in ["running_stitch_length_mm=\"1.5 3.5\"", "repeats=\"0 2\"", "bean_stitch_repeats=\"0 3\"", "fill_method=\"guided_fill\""] {
+        assert!(text.contains(kept), "{kept}");
+    }
+    // A new length from somewhere else wins over the old pattern.
+    let mut doc = doc;
+    doc.objects.as_mut().unwrap()[0].stitch.as_mut().unwrap().length_mm = Some(Size::Fixed(2.0));
+    plugin().write(&doc, &out).unwrap();
+    assert!(std::fs::read_to_string(&out).unwrap().contains("running_stitch_length_mm=\"2\""));
+}
+
+#[test]
+fn automatic_underlay_never_becomes_none() {
+    let d = tempfile::tempdir().unwrap();
+    let text = r##"{"format":"embroidery-intent","version":"1.0.0","kind":"design","source":{"format":"test"},"palette":[{"id":"t1","hex":"#ff0000"}],"objects":[
+        {"id":"s","type":"satin","thread":"t1","rails":["M 0,0 L 9,0","M 0,3 L 9,3"],"underlay":"auto"},
+        {"id":"f","type":"fill","thread":"t1","areas":[{"outline":"M 0,5 L 9,5 L 9,9 Z"}],"underlay":"auto"},
+        {"id":"r","type":"run","thread":"t1","path":"M 0,0 L 9,9","underlay":"auto"}],"warnings":[]}"##;
+    let doc: Document = serde_json::from_str(text).unwrap();
+    let out = d.path().join("auto.svg");
+    let warnings = plugin().write(&doc, &out).unwrap();
+    assert_eq!(warnings.iter().filter(|w| w.code == "auto-became-fixed").count(), 2);
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains("center_walk_underlay=\"true\"") && text.contains("fill_underlay=\"true\""));
+}
+
+#[test]
+fn satins_with_parallel_lines_and_satins_without_rails() {
+    let d = tempfile::tempdir().unwrap();
+    let satin = |id: &str, shape: &str, pattern: &str| {
+        format!(r##"{{"id":"{id}","type":"satin","thread":"t1",{shape},"stitch":{{"spacing_mm":0.4{pattern}}}}}"##)
+    };
+    let rails = r#""rails":["M 0,0 L 9,0","M 0,3 L 9,3"]"#;
+    let outline = r#""outline":{"outline":"M 0,5 L 9,5 L 9,9 Z"}"#;
+    let parallel = r#","pattern":"parallel""#;
+    let objects = [satin("a", rails, parallel), satin("b", rails, ""), satin("c", outline, parallel), satin("d", outline, "")].join(",");
+    let text = format!(
+        r##"{{"format":"embroidery-intent","version":"1.0.0","kind":"design","source":{{"format":"test"}},"palette":[{{"id":"t1","hex":"#ff0000"}}],"objects":[{objects}],"warnings":[]}}"##
+    );
+    let out = d.path().join("parallel.svg");
+    let warnings = plugin().write(&serde_json::from_str(&text).unwrap(), &out).unwrap();
+    assert_eq!(warnings.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(), ["satin-became-fill"; 2]);
+    let back = plugin().read(&out).unwrap().objects.unwrap();
+    let got: Vec<_> = back.iter().map(|o| o.stitch.as_ref().unwrap()).map(|s| (s.pattern.as_deref(), s.spacing_mm.as_ref().unwrap().value())).collect();
+    // as a fill, the lines stay as far apart as they were
+    assert_eq!(got, [(Some("parallel"), Some(0.4)), (None, Some(0.4)), (None, Some(0.4)), (None, Some(0.2))]);
+}
+
+#[test]
+fn rungs_on_the_seam_of_a_ring_are_left_out() {
+    let d = tempfile::tempdir().unwrap();
+    let ring = |rungs: &str| {
+        let shape = "M 10,10 L 30,10 L 30,30 L 10,30 L 10,10 M 14,14 L 26,14 L 26,26 L 14,26 L 14,14";
+        svg(d.path(), &format!("<path d=\"{shape} {rungs}\" style=\"fill:none;stroke:#000\" inkstitch:satin_column=\"true\"/>"))
+    };
+    let count = |rungs: &str| {
+        let doc = plugin().read(&ring(rungs)).unwrap();
+        let read = doc.objects.as_ref().unwrap()[0].rungs.len();
+        let out = d.path().join("out.svg");
+        plugin().write(&doc, &out).unwrap();
+        (read, plugin().read(&out).unwrap().objects.unwrap()[0].rungs.len())
+    };
+    let seam = "M 10,10 L 14,14";
+    assert_eq!(count(&format!("{seam} M 30,10 L 26,14 M 30,30 L 26,26 {seam}")), (4, 2));
+    assert_eq!(count(seam), (1, 1));
+}

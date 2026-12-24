@@ -1,0 +1,56 @@
+# Restitcher
+
+Open an embroidery design made in one program in another one, with satins, fills, settings and sewing order still editable.
+Not a stitch-file converter: it moves what the digitizer meant.
+
+![Drop a design, choose a program, done](docs/app.png)
+
+**The app:** open `Restitcher.app` (macOS), `restitcher-app.exe` (Windows) or `restitcher-app` (Linux), drop a design on it and choose where to take it.
+Afterwards it says what was changed or left out. The file you opened is never touched.
+
+**More formats:** drop a plugin on the same window and say yes. [Find plugins here](https://github.com/topics/restitcher-plugin).
+
+**In a terminal:**
+
+```
+restitcher convert design.svg other.svg     convert, and say what was kept, changed or lost
+restitcher set-text font.json "Hello" words.svg --height 25
+                                            set words in a font from any program
+restitcher inspect design.svg --json        the design in the open intermediate format
+restitcher plugins                          which formats are installed
+restitcher add-plugin FILE                  one more format
+restitcher compare a.dst b.dst              does the converted design still sew like the original?
+```
+
+> **No affiliation.** Restitcher is an independent project. It is not affiliated with, endorsed by or supported by any company or project whose
+> files it can open or save, or whose programs are named here. Names and trademarks belong to their owners and are only used to say which files
+> are meant.
+
+**Early days.** Working, read and write:
+
+- [Ink/Stitch](https://inkstitch.org): designs and fonts
+- [ZigZag](https://github.com/simpsoka/zigzag): designs
+- [Bold Bobbin](https://boldbobbin.com): designs (`.vemb`)
+
+Ink/Stitch and ZigZag both save SVG files; Restitcher can tell them apart. Name a new ZigZag file `NAME.zigzag.svg`, or say `--to zigzag`.
+Other formats are added as [plugins](docs/PLUGINS.md), some of them in repositories of their own; see the [plan](docs/PLAN.md).
+
+- `crates/format`: the [intent format](docs/FORMAT.md), its schema and checks
+- `crates/core`: runs plugins and makes the report; knows no embroidery program
+- `crates/cli`: the `restitcher` command
+- `crates/app`: the window, on top of the same core
+- `crates/common`: what the plugins share
+- `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb`: the plugins in the download, separate programs like all others
+
+Build and test: `cargo test --workspace`. Every change is tested on Linux and Windows, and every release on macOS too. Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+**Downloads are not signed.** Your system will warn you the first time:
+
+- **macOS:** `xattr -dr com.apple.quarantine FOLDER` on the unpacked folder.
+- **Windows:** "More info", then "Run anyway".
+- `SHA256SUMS.txt` on the release page shows whether a download arrived intact. If you'd rather not trust it, build it yourself.
+
+A new release: change the version in `Cargo.toml`, run `cargo check`, commit, push the tag `vVERSION`. It becomes a draft to read over and publish.
+
+Licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you prefer. Contributions are under the same terms. Please don't
+copy code from projects with a stricter license, such as Ink/Stitch (GPL).

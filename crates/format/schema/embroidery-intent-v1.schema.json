@@ -1,0 +1,178 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "urn:embroidery-intent:v1",
+  "title": "Embroidery intent, version 1",
+  "description": "What the digitizer meant, not the stitches. All lengths in mm, x right, y down, angles in degrees. See docs/FORMAT.md for the exact meaning of every number.",
+  "type": "object",
+  "required": ["format", "version", "kind", "source", "palette", "warnings"],
+  "properties": {
+    "format": {"const": "embroidery-intent"},
+    "version": {"type": "string", "pattern": "^1\\.\\d+\\.\\d+(-[a-z0-9.]+)?$"},
+    "kind": {"enum": ["design", "font"]},
+    "title": {"type": "string"},
+    "source": {
+      "type": "object", "additionalProperties": false, "required": ["format"],
+      "properties": {
+        "format": {"type": "string", "minLength": 1},
+        "app": {"type": "string"},
+        "format_version": {"type": "string"},
+        "reader": {"type": "string"}
+      }
+    },
+    "palette": {"type": "array", "items": {"$ref": "#/$defs/thread"}},
+    "fabric": {"type": "string"},
+    "hoop_mm": {"$ref": "#/$defs/point"},
+    "objects": {"type": "array", "items": {"$ref": "#/$defs/object"}},
+    "font": {"$ref": "#/$defs/font"},
+    "warnings": {"type": "array", "items": {"$ref": "#/$defs/warning"}},
+    "ext": {"$ref": "#/$defs/ext"}
+  },
+  "additionalProperties": false,
+  "if": {"properties": {"kind": {"const": "font"}}},
+  "then": {"required": ["font"], "not": {"required": ["objects"]}},
+  "else": {"required": ["objects"], "not": {"required": ["font"]}},
+  "$defs": {
+    "point": {"type": "array", "prefixItems": [{"type": "number"}, {"type": "number"}], "minItems": 2, "maxItems": 2},
+    "path": {"type": "string", "pattern": "^M[-0-9.,eMLCZ ]+$", "description": "SVG path data with absolute M, L, C and Z only, one subpath"},
+    "ext": {"type": "object", "description": "Settings only one program knows, under that program's name", "additionalProperties": {"type": "object"}},
+    "size": {
+      "description": "A number, or automatic. value = what the source program worked out, scale = its adjustment",
+      "oneOf": [
+        {"type": "number"},
+        {"type": "object", "additionalProperties": false, "required": ["auto"],
+         "properties": {"auto": {"const": true}, "value": {"type": "number"}, "scale": {"type": "number", "exclusiveMinimum": 0}}}
+      ]
+    },
+    "thread": {
+      "type": "object", "additionalProperties": false, "required": ["id", "hex"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "hex": {"type": "string", "pattern": "^#[0-9a-f]{6}$"},
+        "name": {"type": "string"}, "brand": {"type": "string"}, "code": {"type": "string"}
+      }
+    },
+    "object": {
+      "type": "object", "additionalProperties": false, "required": ["id", "type"],
+      "properties": {
+        "id": {"type": "string", "minLength": 1},
+        "name": {"type": "string"},
+        "group": {"type": "string"},
+        "layer": {"type": "integer", "minimum": 0, "description": "In a font: a word is sewn layer by layer, 0 first, not letter by letter"},
+        "type": {"enum": ["satin", "fill", "run", "manual", "lettering", "motif"]},
+        "thread": {"type": "string"},
+        "rails": {"type": "array", "items": {"$ref": "#/$defs/path"}, "minItems": 2, "maxItems": 2},
+        "outline": {"$ref": "#/$defs/area"},
+        "center": {"$ref": "#/$defs/path"},
+        "width_mm": {"type": "number", "exclusiveMinimum": 0},
+        "rungs": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2, "maxItems": 2}},
+        "closed": {"type": "boolean"},
+        "areas": {"type": "array", "items": {"$ref": "#/$defs/area"}, "minItems": 1},
+        "path": {"$ref": "#/$defs/path"},
+        "points": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2},
+        "text": {"$ref": "#/$defs/text"},
+        "motif": {"$ref": "#/$defs/motif"},
+        "objects": {"type": "array", "items": {"$ref": "#/$defs/object"}},
+        "stitch": {"$ref": "#/$defs/stitch"},
+        "underlay": {"oneOf": [{"const": "auto"}, {"type": "array", "items": {"$ref": "#/$defs/underlay"}}]},
+        "entry": {"$ref": "#/$defs/point"},
+        "exit": {"$ref": "#/$defs/point"},
+        "after": {"enum": ["auto", "sew", "jump", "trim", "stop"]},
+        "guessed": {"type": "array", "items": {"type": "string"}, "description": "Fields the source file does not store, worked out by the reader"},
+        "ext": {"$ref": "#/$defs/ext"}
+      },
+      "allOf": [
+        {"if": {"properties": {"type": {"const": "satin"}}}, "then": {"required": ["thread"], "oneOf": [{"required": ["rails"]}, {"required": ["outline"]}, {"required": ["center", "width_mm"]}]}},
+        {"if": {"properties": {"type": {"const": "fill"}}}, "then": {"required": ["thread", "areas"]}},
+        {"if": {"properties": {"type": {"const": "run"}}}, "then": {"required": ["thread", "path"]}},
+        {"if": {"properties": {"type": {"const": "manual"}}}, "then": {"required": ["thread", "points"]}},
+        {"if": {"properties": {"type": {"const": "lettering"}}}, "then": {"required": ["text", "objects"]}},
+        {"if": {"properties": {"type": {"const": "motif"}}}, "then": {"required": ["motif", "objects"], "oneOf": [{"required": ["path"]}, {"required": ["areas"]}]}}
+      ]
+    },
+    "area": {
+      "type": "object", "additionalProperties": false, "required": ["outline"],
+      "properties": {"outline": {"$ref": "#/$defs/path"}, "holes": {"type": "array", "items": {"$ref": "#/$defs/path"}}}
+    },
+    "text": {
+      "type": "object", "additionalProperties": false, "required": ["value", "font"],
+      "properties": {
+        "value": {"type": "string"}, "font": {"type": "string"}, "height_mm": {"type": "number", "exclusiveMinimum": 0},
+        "letter_spacing_mm": {"type": "number"}, "line_spacing_mm": {"type": "number"},
+        "align": {"enum": ["left", "center", "right"]}, "baseline": {"$ref": "#/$defs/path"}
+      }
+    },
+    "motif": {
+      "type": "object", "additionalProperties": false, "required": ["path", "step_mm"],
+      "description": "A small drawing repeated along a line or over an area",
+      "properties": {
+        "name": {"type": "string"},
+        "path": {"$ref": "#/$defs/path", "description": "The drawing once, as large as it is sewn, around 0,0, for a line that runs to the right"},
+        "step_mm": {"type": "number", "exclusiveMinimum": 0, "description": "From one motif to the next"},
+        "row_mm": {"type": "number", "exclusiveMinimum": 0, "description": "Areas: from one row to the next"},
+        "shift_mm": {"type": "number", "description": "Areas: how much every second row is moved along"},
+        "angle_deg": {"type": "number", "description": "Areas: direction of the rows"},
+        "cut": {"type": "boolean", "description": "Areas: motifs are cut off at the edge (true) or only whole ones are sewn (false)"}
+      }
+    },
+    "stitch": {
+      "type": "object", "additionalProperties": false,
+      "properties": {
+        "spacing_mm": {"$ref": "#/$defs/size"},
+        "spacing_end_mm": {"type": "number", "exclusiveMinimum": 0},
+        "rows": {"enum": ["straight", "rings", "round", "bent"]},
+        "length_mm": {"$ref": "#/$defs/size"},
+        "min_length_mm": {"type": "number"},
+        "angle_deg": {"type": "number"},
+        "stagger": {"type": "integer", "minimum": 1},
+        "pull_mm": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        "pull_percent": {"type": "array", "items": {"type": "number"}, "minItems": 2, "maxItems": 2},
+        "push_mm": {"type": "number"},
+        "split_mm": {"$ref": "#/$defs/size"},
+        "short_stitch_inset": {"type": "number"},
+        "repeats": {"type": "integer", "minimum": 1},
+        "bean": {"type": "integer", "minimum": 0},
+        "pattern": {"type": "string"},
+        "lock_start": {"type": "string"},
+        "lock_end": {"type": "string"}
+      }
+    },
+    "underlay": {
+      "type": "object", "additionalProperties": false, "required": ["type"],
+      "properties": {
+        "type": {"enum": ["center", "edge", "zigzag", "rows"]},
+        "inset_mm": {"type": "number"}, "spacing_mm": {"$ref": "#/$defs/size"}, "length_mm": {"type": "number"},
+        "angle_deg": {"type": "number"}, "repeats": {"type": "integer", "minimum": 1}
+      }
+    },
+    "font": {
+      "type": "object", "additionalProperties": false, "required": ["name", "height_mm", "glyphs"],
+      "properties": {
+        "name": {"type": "string"},
+        "height_mm": {"type": "number", "exclusiveMinimum": 0},
+        "min_height_mm": {"type": "number"}, "max_height_mm": {"type": "number"},
+        "line_mm": {"type": "number"}, "space_mm": {"type": "number"}, "letter_spacing_mm": {"type": "number"},
+        "direction": {"enum": ["ltr", "rtl"]},
+        "license": {"type": "string"}, "based_on": {"type": "string"},
+        "glyphs": {"type": "array", "items": {"$ref": "#/$defs/glyph"}},
+        "kerning": {"type": "array", "items": {"type": "object", "additionalProperties": false, "required": ["left", "right", "mm"],
+          "properties": {"left": {"type": "string"}, "right": {"type": "string"}, "mm": {"type": "number"}}}}
+      }
+    },
+    "glyph": {
+      "type": "object", "additionalProperties": false, "required": ["char", "advance_mm", "objects"],
+      "properties": {
+        "char": {"type": "string", "minLength": 1}, "variant": {"type": "string"}, "from_height_mm": {"type": "number"},
+        "advance_mm": {"type": "number"}, "objects": {"type": "array", "items": {"$ref": "#/$defs/object"}}, "ext": {"$ref": "#/$defs/ext"}
+      }
+    },
+    "warning": {
+      "type": "object", "additionalProperties": false, "required": ["code", "severity", "message"],
+      "properties": {
+        "code": {"type": "string", "pattern": "^[a-z]+(-[a-z]+)*$"},
+        "severity": {"enum": ["info", "changed", "lost"]},
+        "object": {"type": "string"}, "field": {"type": "string"}, "message": {"type": "string"},
+        "count": {"type": "integer", "minimum": 1}
+      }
+    }
+  }
+}

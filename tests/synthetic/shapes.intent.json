@@ -1,0 +1,155 @@
+{
+ "format": "embroidery-intent",
+ "version": "1.0.0",
+ "kind": "design",
+ "source": {
+  "format": "inkstitch-svg",
+  "app": "Ink/Stitch"
+ },
+ "palette": [
+  {
+   "id": "t1",
+   "hex": "#c03030"
+  },
+  {
+   "id": "t2",
+   "hex": "#205090"
+  },
+  {
+   "id": "t3",
+   "hex": "#208040"
+  },
+  {
+   "id": "t4",
+   "hex": "#e0a020"
+  }
+ ],
+ "warnings": [],
+ "objects": [
+  {
+   "id": "ring",
+   "type": "fill",
+   "thread": "t1",
+   "areas": [
+    {
+     "outline": "M 2,22 C 2,11 11,2 22,2 C 33,2 42,11 42,22 C 42,33 33,42 22,42 C 11,42 2,33 2,22 Z",
+     "holes": [
+      "M 13,17 L 31,17 L 31,28 L 13,28 Z"
+     ]
+    }
+   ],
+   "stitch": {
+    "angle_deg": 30.0,
+    "spacing_mm": 0.4,
+    "length_mm": 4.0,
+    "stagger": 4,
+    "pull_mm": [
+     0.0,
+     0.0
+    ],
+    "pull_percent": [
+     0.0,
+     0.0
+    ]
+   },
+   "underlay": [
+    {
+     "type": "rows",
+     "angle_deg": 120.0,
+     "spacing_mm": 1.2,
+     "length_mm": 4.0,
+     "inset_mm": 0.0
+    }
+   ]
+  },
+  {
+   "id": "run",
+   "type": "run",
+   "thread": "t2",
+   "path": "M 47,7 C 53.6667,1.6667 60.3333,1.6667 67,7 C 73.6667,12.3333 80,12.3333 86,7",
+   "stitch": {
+    "length_mm": 2.0
+   }
+  },
+  {
+   "id": "curved",
+   "type": "satin",
+   "thread": "t3",
+   "rails": [
+    "M 48,42 C 48,22 82,22 82,42",
+    "M 55,42 C 55,30 75,30 75,42"
+   ],
+   "rungs": [
+    [
+     [
+      49.5,
+      31.0
+     ],
+     [
+      60.0,
+      37.0
+     ]
+    ],
+    [
+     [
+      65.0,
+      25.0
+     ],
+     [
+      65.0,
+      36.0
+     ]
+    ],
+    [
+     [
+      81.0,
+      31.0
+     ],
+     [
+      70.5,
+      37.0
+     ]
+    ]
+   ],
+   "stitch": {
+    "spacing_mm": 0.4,
+    "pull_mm": [
+     0.2,
+     0.2
+    ],
+    "pull_percent": [
+     0.0,
+     0.0
+    ],
+    "short_stitch_inset": 0.15
+   },
+   "underlay": [
+    {
+     "type": "edge",
+     "inset_mm": 0.4,
+     "length_mm": 1.5
+    }
+   ]
+  },
+  {
+   "id": "stroke-satin",
+   "type": "satin",
+   "thread": "t4",
+   "center": "M 48,17 L 65,14 L 84,17",
+   "width_mm": 3.0,
+   "stitch": {
+    "spacing_mm": 0.4,
+    "pull_mm": [
+     0.0,
+     0.0
+    ],
+    "pull_percent": [
+     0.0,
+     0.0
+    ],
+    "short_stitch_inset": 0.15
+   },
+   "underlay": []
+  }
+ ]
+}

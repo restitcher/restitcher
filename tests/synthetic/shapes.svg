@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkstitch="http://inkstitch.org/namespace" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" xmlns:xlink="http://www.w3.org/1999/xlink" width="100mm" height="60mm" viewBox="0 0 200 120">
+<metadata><inkstitch:inkstitch_svg_version>3</inkstitch:inkstitch_svg_version></metadata>
+<defs><symbol id="inkstitch_starting_point"><circle r="2"/></symbol></defs>
+<g transform="translate(4,4)">
+<path id="ring" style="fill:#c03030;fill-rule:evenodd;stroke:none" inkstitch:angle="30" inkstitch:row_spacing_mm="0.4" inkstitch:max_stitch_length_mm="4" inkstitch:fill_underlay_angle="75 120" d="M 0,40 C 0,18 18,0 40,0 S 80,18 80,40 62,80 40,80 0,62 0,40 Z M 22,30 h 36 v 22 h -36 z"/>
+<path id="wave" style="fill:none;stroke:#205090;stroke-width:0.5" inkstitch:running_stitch_length_mm="2" inkstitch:bean_stitch_repeats="1" inkstitch:trim_after="True" d="M 90,10 Q 110,-6 130,10 T 168,10"/>
+<path id="arch" style="fill:none;stroke:#208040;stroke-width:0.5" inkstitch:satin_column="True" inkstitch:contour_underlay="True" inkstitch:center_walk_underlay="True" inkstitch:zigzag_spacing_mm="0.4" inkstitch:pull_compensation_mm="0.2 0.1" inkstitch:random_width_increase_percent="5" d="M 95,58 L 116,70 M 92,80 C 92,40 160,40 160,80 M 126,46 L 126,68 M 106,80 C 106,56 146,56 146,80 M 158,58 L 137,70"/>
+<path id="stroke-satin" style="fill:none;stroke:#e0a020;stroke-width:6" inkstitch:satin_column="True" d="M 92,30 L 126,24 L 164,30"/>
+<rect id="box" style="fill:#c03030;stroke:#205090" x="100" y="90" width="50" height="14" inkstitch:fill_underlay="False"/>
+<path id="start-line" style="fill:none;stroke:#000" d="M 5,40 L 0,40" inkscape:connection-start="#start" inkscape:connection-end="#ring"/>
+<use id="start" xlink:href="#inkstitch_starting_point" x="4" y="40"/>
+</g></svg>

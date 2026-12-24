@@ -1,0 +1,11 @@
+[package]
+name = "restitcher"
+description = "Convert editable embroidery files between programs"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+restitcher-core.workspace = true
+embroidery-intent.workspace = true
+serde_json.workspace = true

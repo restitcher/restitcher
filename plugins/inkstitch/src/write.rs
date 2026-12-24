@@ -1,0 +1,414 @@
+use plugin_common::column::column;
+use plugin_common::overlap::{area, gap, ground, pieces, Shapes};
+use plugin_common::pairs::needed;
+use plugin_common::geometry::{at, frame, apart, length, longer, parse, round2, round, settled, touches, Matrix};
+use crate::read::{INK, PARALLEL, PATTERNS};
+use plugin_common::svg::{escape, INKSCAPE, SODIPODI, XLINK};
+use embroidery_intent::*;
+use std::collections::{BTreeMap, HashMap};
+use std::fmt::Write;
+
+const MARGIN: f64 = 5.0;
+/// A thread longer than this between two shapes shows, so it is cut.
+const LOOSE: f64 = 1.0;
+
+struct Element<'a> {
+    object: &'a Object,
+    d: String,
+    set: BTreeMap<String, String>,
+    warnings: Vec<Warning>,
+    /// Would the thread to the next object show?
+    loose: bool,
+    /// Is the next thread another one that looks the same?
+    change: bool,
+}
+
+/// SVG elements for a list of objects, and what they need around them.
+#[derive(Default)]
+pub struct Drawing {
+    pub body: String,
+    pub warnings: Vec<Warning>,
+    pub low: Point,
+    pub high: Point,
+    symbols: Vec<&'static str>,
+}
+
+/// Ink/Stitch never cuts within an object, and starts a fill where it likes. So where cutting is automatic, separate parts of a fill become
+/// objects of their own, each time the nearest one next.
+fn islands(o: &Object) -> Vec<Object> {
+    if o.after != Some(After::Auto) {
+        return vec![o.clone()];
+    }
+    let areas: Vec<Area> = o.areas.iter().flat_map(|a| pieces(a).unwrap_or_else(|| vec![a.clone()])).collect();
+    if areas.len() < 2 {
+        return vec![o.clone()];
+    }
+    let mut left: Vec<(Shapes, &Area)> = areas.iter().map(|a| (area(a), a)).collect();
+    let mut order = vec![left.remove(0)];
+    while !left.is_empty() {
+        let far = |k: &usize| gap(&order[order.len() - 1].0, &left[*k].0);
+        let next = (0..left.len()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0);
+        order.push(left.remove(next));
+    }
+    let n = order.len();
+    let one = |(i, (_, a)): (usize, (Shapes, &Area))| Object {
+        id: if i == 0 { o.id.clone() } else { format!("{}-part{}", o.id, i + 1) },
+        areas: vec![a.clone()],
+        entry: o.entry.filter(|_| i == 0),
+        exit: o.exit.filter(|_| i + 1 == n),
+        after: Some(if i + 1 == n { After::Auto } else { After::Trim }),
+        ..o.clone()
+    };
+    order.into_iter().enumerate().map(one).collect()
+}
+
+pub fn draw(objects: &[Object], palette: &[Thread]) -> Result<Drawing, String> {
+    let parts: Vec<Vec<Object>> = objects.iter().map(islands).collect();
+    let split = parts.iter().filter(|p| p.len() > 1).map(|p| {
+        let text = format!("its {} separate parts are objects of their own now, so the thread between them can be cut", p.len());
+        Warning::new("parts-separated", Severity::Changed, Some(&p[0].id), text)
+    });
+    let split: Vec<Warning> = split.collect();
+    let objects = &parts.concat();
+    let colors: HashMap<&str, &str> = palette.iter().map(|t| (t.id.as_str(), t.hex.as_str())).collect();
+    let (mut body, mut warnings) = (String::new(), split);
+    let mut low = [f64::MAX; 2];
+    let mut high = [f64::MIN; 2];
+    let mut symbols: Vec<&'static str> = vec![];
+    for (n, o) in objects.iter().enumerate() {
+        let next = objects.get(n + 1).filter(|x| x.thread == o.thread && o.after == Some(After::Auto));
+        let place = |p: Option<Point>, o: &Object| p.map_or_else(|| ground(o), |p| vec![vec![vec![p]]]);
+        let anywhere = |o: &Object, end: Option<Point>| o.kind == ObjectKind::Fill && end.is_none();
+        let loose = next.is_some_and(|x| {
+            let far = gap(&place(o.exit, o), &place(x.entry, x));
+            far > if anywhere(o, o.exit) || anywhere(x, x.entry) { 0.0 } else { LOOSE }
+        });
+        // Two threads that look the same: Ink/Stitch would sew on without letting anyone change them.
+        let look = |o: &Object| o.thread.as_deref().and_then(|t| colors.get(t));
+        let change = objects.get(n + 1).is_some_and(|x| x.thread != o.thread && look(x) == look(o));
+        let mut e = Element { object: o, d: String::new(), set: BTreeMap::new(), warnings: vec![], loose, change };
+        let style = e.build()?;
+        for p in parse(&e.d, Matrix::scale(1.0, 1.0))?.iter().flat_map(|p| p.points()) {
+            for i in 0..2 {
+                low[i] = low[i].min(p[i]);
+                high[i] = high[i].max(p[i]);
+            }
+        }
+        let id = escape(&o.id);
+        let color = o.thread.as_deref().and_then(|t| colors.get(t)).copied().unwrap_or("#000000");
+        let blend = if o.kind == ObjectKind::Fill { gradient(o, &e.d, &id) } else { None };
+        let color = if let Some(defs) = blend {
+            body += &defs;
+            format!("url(#{id}-colors)")
+        } else {
+            color.to_string()
+        };
+        write!(body, "<path id=\"{id}\" style=\"{}\"", style.replace("COLOR", &color)).unwrap();
+        for (k, v) in &e.set {
+            write!(body, " inkstitch:{k}=\"{}\"", escape(v)).unwrap();
+        }
+        writeln!(body, " d=\"{}\"/>", e.d).unwrap();
+        for (symbol, place) in [("inkstitch_starting_point", o.entry), ("inkstitch_ending_point", o.exit)] {
+            let Some([x, y]) = place else { continue };
+            if !symbols.contains(&symbol) {
+                symbols.push(symbol);
+            }
+            let start = e.d.split(' ').nth(1).unwrap_or("0,0");
+            writeln!(
+                body,
+                "<path id=\"{id}_{symbol}_line\" style=\"fill:none;stroke:#000000;stroke-width:0.1\" d=\"M {x},{y} L {start}\" \
+                 inkscape:connector-type=\"polyline\" inkscape:connection-start=\"#{id}_{symbol}\" inkscape:connection-end=\"#{id}\"/>\n\
+                 <use id=\"{id}_{symbol}\" xlink:href=\"#{symbol}\" x=\"{x}\" y=\"{y}\" width=\"100%\" height=\"100%\"/>"
+            )
+            .unwrap();
+        }
+        warnings.append(&mut e.warnings);
+    }
+    if low[0] > high[0] {
+        (low, high) = ([0.0; 2], [10.0; 2]);
+    }
+    Ok(Drawing { body, warnings, low, high, symbols })
+}
+
+/// The blend of colors a reader found, for the shape as it is now.
+fn gradient(o: &Object, d: &str, id: &str) -> Option<String> {
+    let blend = o.ext.get("inkstitch")?.get("gradient")?;
+    let (low, size) = frame(&parse(d, Matrix::scale(1.0, 1.0)).ok()?);
+    let place = |k: &str| {
+        let p = blend[k].as_array()?;
+        Some([round(low[0] + p.first()?.as_f64()? * size[0]), round(low[1] + p.get(1)?.as_f64()? * size[1])])
+    };
+    let ([x1, y1], [x2, y2]) = (place("from")?, place("to")?);
+    let stop = |s: &serde_json::Value| {
+        let (color, seen) = s[1].as_str().filter(|c| *c != "none").map_or(("#000000", 0), |c| (c, 1));
+        Some(format!("<stop offset=\"{}\" style=\"stop-color:{};stop-opacity:{seen}\"/>", s[0].as_f64()?, escape(color)))
+    };
+    let stops = blend["stops"].as_array()?.iter().map(stop).collect::<Option<String>>()?;
+    Some(format!(
+        "<defs><linearGradient id=\"{id}-colors\" gradientUnits=\"userSpaceOnUse\" x1=\"{x1}\" y1=\"{y1}\" x2=\"{x2}\" y2=\"{y2}\">{stops}</linearGradient></defs>\n"
+    ))
+}
+
+/// The page around drawings; `view` is x, y, width and height in millimetres.
+pub fn page<'a>(drawings: impl Iterator<Item = &'a Drawing>, view: [f64; 4], extra: &str, body: &str) -> String {
+    let mut symbols: Vec<&str> = drawings.flat_map(|d| d.symbols.iter().copied()).collect();
+    symbols.sort();
+    symbols.dedup();
+    let defs: String = symbols
+        .iter()
+        .map(|s| format!("<symbol id=\"{s}\"><circle r=\"1\" style=\"fill:none;stroke:#000000;stroke-width:0.2\"/></symbol>"))
+        .collect();
+    let [x, y, w, h] = view;
+    format!(
+        "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"{XLINK}\" \
+         xmlns:inkscape=\"{INKSCAPE}\" xmlns:sodipodi=\"{SODIPODI}\" xmlns:inkstitch=\"{INK}\" \
+         width=\"{w}mm\" height=\"{h}mm\" viewBox=\"{x} {y} {w} {h}\">\n\
+         <metadata><inkstitch:inkstitch_svg_version>3</inkstitch:inkstitch_svg_version></metadata>\n{extra}<defs>{defs}</defs>\n{body}</svg>\n"
+    )
+}
+
+pub fn write(doc: &Document) -> Result<(String, Vec<Warning>), String> {
+    let drawing = draw(doc.objects.as_deref().unwrap_or_default(), &doc.palette)?;
+    let Drawing { low, high, .. } = drawing;
+    // Ink/Stitch lines fill rows up with the corner of the page, so the corner only moves if it has to.
+    let [x, y] = low.map(|v| if v < 0.0 { round(v - MARGIN) } else { 0.0 });
+    let (w, h) = (round(high[0] + MARGIN - x), round(high[1] + MARGIN - y));
+    Ok((page(std::iter::once(&drawing), [x, y, w, h], "", &drawing.body), drawing.warnings))
+}
+
+/// The rungs without those on the seam of a ring. Both rails start there anyway, and Ink/Stitch loses count of the sections when a
+/// rung sits on it: the stitches fan out across the hole. If there are no others, they stay.
+fn without_seam(o: &Object) -> Vec<&[Point; 2]> {
+    let near = |a: Point, b: Point| (a[0] - b[0]).hypot(a[1] - b[1]) < 0.02;
+    let seam = |d: &String| {
+        let p = parse(d, Matrix::scale(1.0, 1.0)).ok()?.into_iter().next()?;
+        (p.closed || near(p.start, *p.points().last()?)).then_some(p.start)
+    };
+    let all: Vec<_> = o.rungs.iter().collect();
+    let Some([Some(a), Some(b)]) = o.rails.as_ref().map(|r| [seam(&r[0]), seam(&r[1])]) else { return all };
+    let kept: Vec<_> = all.iter().copied().filter(|r| !(near(r[0], a) && near(r[1], b))).collect();
+    if kept.is_empty() { all } else { kept }
+}
+
+impl Element<'_> {
+    fn warn(&mut self, code: &str, severity: Severity, message: impl Into<String>) {
+        self.warnings.push(Warning::new(code, severity, Some(&self.object.id), message));
+    }
+    fn put(&mut self, k: &str, v: Option<f64>) {
+        // A kept "1.5 3.5" stays, as long as its first number is still the one in the document.
+        if PATTERNS.contains(&k) {
+            let first = self.set.get(k).filter(|s| s.contains(' ')).and_then(|s| s.split_whitespace().next()?.parse().ok());
+            if first.is_some_and(|f: f64| (f - v.unwrap_or(0.0)).abs() < 1e-6) {
+                return;
+            }
+        }
+        if let Some(v) = v {
+            self.set.insert(k.into(), round(v).to_string());
+        }
+    }
+    fn flag(&mut self, k: &str, v: bool) {
+        self.set.insert(k.into(), v.to_string());
+    }
+    /// Ink/Stitch has no automatic values, so "automatic" becomes the number the source program came to.
+    fn size(&mut self, k: &str, name: &str, v: &Option<Size>, default: Option<f64>) {
+        let Some(size) = v else { return };
+        let value = size.value().or(default);
+        if size.is_auto() {
+            let now = value.map_or("Ink/Stitch's own default".to_string(), |v| v.to_string());
+            self.warn("auto-became-fixed", Severity::Changed, format!("{name} was automatic, now {now}"));
+        }
+        self.put(k, value);
+    }
+
+    /// Fills in shape and settings, returns the style.
+    fn build(&mut self) -> Result<&'static str, String> {
+        let o = self.object;
+        let s = o.stitch.clone().unwrap_or_default();
+        let sides = o.outline.as_ref().and_then(|area| column(area, &o.rungs));
+        let rows = o.kind == ObjectKind::Fill || (o.outline.is_some() && sides.is_none());
+        let under = match &o.underlay {
+            Some(Underlays::List(l)) => l.clone(),
+            // No underlay at all would sew badly, so "automatic" becomes a plain, safe one.
+            Some(Underlays::Auto(_)) if rows => {
+                self.warn("auto-became-fixed", Severity::Changed, "automatic underlay became one layer of rows");
+                vec![Underlay { kind: UnderlayKind::Rows, ..Default::default() }]
+            }
+            Some(Underlays::Auto(_)) if o.kind == ObjectKind::Satin => {
+                self.warn("auto-became-fixed", Severity::Changed, "automatic underlay became a center line");
+                vec![Underlay { kind: UnderlayKind::Center, ..Default::default() }]
+            }
+            Some(Underlays::Auto(_)) => vec![],
+            None => vec![],
+        };
+        // Settings that were kept from an earlier Ink/Stitch file; the ones below win.
+        for (k, v) in o.ext.get("inkstitch").into_iter().flatten().filter(|(k, _)| *k != "gradient") {
+            self.set.insert(k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_string));
+        }
+        for other in o.ext.keys().filter(|k| *k != "inkstitch") {
+            self.warn("settings-left-out", Severity::Lost, format!("settings only {other} knows"));
+        }
+        let mut style = "fill:none;stroke:COLOR;stroke-width:0.3";
+        match (o.kind, &o.outline) {
+            (ObjectKind::Satin, None) => {
+                self.satin(o, &s, &under);
+                if o.center.is_some() {
+                    style = "fill:none;stroke:COLOR;stroke-width:WIDTH";
+                }
+            }
+            (ObjectKind::Satin, Some(_)) if let Some((rails, rungs)) = sides => {
+                self.warn("sides-worked-out", Severity::Changed, "the file only has the outline of this satin; its two sides were worked out from that");
+                self.satin(&Object { rails: Some(rails), rungs, ..o.clone() }, &s, &under);
+            }
+            (ObjectKind::Satin, Some(area)) => {
+                self.warn("satin-became-fill", Severity::Changed, "a satin without rails became a fill");
+                // a zigzag crosses twice before it is back on the same side, a fill counts every row
+                let rows = if s.pattern.as_deref() == Some(PARALLEL) { 1.0 } else { 2.0 };
+                let spacing_mm = s.spacing_mm.as_ref().and_then(Size::value).map(|v| Size::Fixed(v / rows));
+                // The rows run the way the stitches would, as far as that is known.
+                let across = o.rungs.first().map(|[a, b]| round(-(b[1] - a[1]).atan2(b[0] - a[0]).to_degrees()));
+                self.fill(std::slice::from_ref(area), &Stitch { spacing_mm, angle_deg: s.angle_deg.or(across), ..s.clone() }, &under);
+                style = "fill:COLOR;fill-rule:evenodd;stroke:none";
+            }
+            (ObjectKind::Fill, _) => {
+                self.fill(&o.areas, &s, &under);
+                style = "fill:COLOR;fill-rule:evenodd;stroke:none";
+            }
+            (ObjectKind::Run, _) => {
+                self.d = o.path.clone().unwrap_or_default();
+                self.size("running_stitch_length_mm", "stitch length", &s.length_mm, None);
+                self.put("bean_stitch_repeats", s.bean.map(f64::from));
+                self.put("repeats", s.repeats.map(f64::from));
+            }
+            (ObjectKind::Manual, _) => {
+                self.d = o.points.iter().enumerate().map(|(i, p)| format!("{} {},{}", if i == 0 { "M" } else { " L" }, round(p[0]), round(p[1]))).collect();
+                self.set.insert("stroke_method".into(), "manual_stitch".into());
+            }
+            _ => return Err(format!("{}: {:?} can't be written", o.id, o.kind)),
+        }
+        for (k, v) in [("lock_start", &s.lock_start), ("lock_end", &s.lock_end)] {
+            if let Some(v) = v {
+                self.set.insert(k.into(), v.clone());
+            }
+        }
+        if let Some(n) = o.layer {
+            self.put("color_sort_index", Some(f64::from(n)));
+        }
+        match o.after {
+            _ if self.change => self.flag("stop_after", true),
+            Some(After::Trim) => self.flag("trim_after", true),
+            Some(After::Stop) => self.flag("stop_after", true),
+            Some(After::Sew | After::Jump) => self.warn("connection-left-out", Severity::Lost, "Ink/Stitch decides itself between sewing on and jumping"),
+            Some(After::Auto) if self.loose => {
+                self.flag("trim_after", true);
+                self.warn("auto-became-fixed", Severity::Changed, "the thread to the next shape would show, so it is cut");
+            }
+            Some(After::Auto) => self.warn("auto-became-fixed", Severity::Changed, "where to cut the thread was automatic; no cut after this one"),
+            None => {}
+        }
+        let known = o.kind == ObjectKind::Satin && s.pattern.as_deref() == Some(PARALLEL);
+        if s.min_length_mm.is_some() || (s.pattern.is_some() && !known) {
+            self.warn("setting-left-out", Severity::Lost, "shortest stitch or stitch pattern");
+        }
+        if let (Some(w), true) = (o.width_mm, style.contains("WIDTH")) {
+            return Ok(Box::leak(style.replace("WIDTH", &round(w).to_string()).into_boxed_str()));
+        }
+        Ok(style)
+    }
+
+    fn pull(&mut self, s: &Stitch) {
+        for (k, v) in [("pull_compensation_mm", s.pull_mm), ("pull_compensation_percent", s.pull_percent)] {
+            if let Some([a, b]) = v.filter(|v| *v != [0.0; 2]) {
+                self.set.insert(k.into(), if a == b { round(a).to_string() } else { format!("{} {}", round(a), round(b)) });
+            }
+        }
+    }
+
+    fn satin(&mut self, o: &Object, s: &Stitch, under: &[Underlay]) {
+        let shape = o.rails.iter().flatten().chain(&o.center).cloned();
+        // A rung has to cross the rails: with one that only touches them, Ink/Stitch can take a rail for the rung.
+        let rails: Vec<_> = o.rails.iter().flatten().filter_map(|d| Some(parse(d, Matrix::scale(1.0, 1.0)).ok()?.first()?.points())).collect();
+        let mut given: Vec<_> = without_seam(o).into_iter().copied().collect();
+        if let ([a, b], true) = (o.rails.iter().flatten().filter_map(|d| parse(d, Matrix::scale(1.0, 1.0)).ok()?.into_iter().next()).collect::<Vec<_>>().as_slice(), given.is_empty()) {
+            // Without rungs it sews from point to point if both rails have the same number. One rung makes it walk evenly.
+            if !needed(a, b, a.closed && b.closed).is_empty() {
+                given.push([a, b].map(|p| at(length(&p.points()) / 2.0, &p.points())));
+                self.warn("rung-added", Severity::Changed, "a rung in the middle, so that Ink/Stitch spreads the stitches evenly");
+            }
+        }
+        let rungs = settled(apart(given, &rails), &rails).into_iter().map(|r| {
+            let far = longer(&r, 0.1);
+            let end = |k: usize| round2(if rails.iter().any(|l| touches(r[k], l)) { far[k] } else { r[k] });
+            let (a, b) = (end(0), end(1));
+            format!("M {},{} L {},{}", a[0], a[1], b[0], b[1])
+        });
+        self.d = shape.chain(rungs).collect::<Vec<_>>().join(" ");
+        // Ink/Stitch knows two kinds of lines with a width.
+        if o.center.is_none() || self.set.get("stroke_method").is_none_or(|m| m != "zigzag_stitch") {
+            self.flag("satin_column", true);
+        }
+        if s.pattern.as_deref() == Some(PARALLEL) {
+            self.set.insert("satin_method".into(), "s_stitch".into());
+        }
+        self.size("zigzag_spacing_mm", "spacing", &s.spacing_mm, None);
+        self.size("max_stitch_length_mm", "the longest stitch", &s.split_mm, None);
+        self.put("push_compensation_mm", s.push_mm);
+        self.put("short_stitch_inset", s.short_stitch_inset.map(|v| v * 100.0));
+        self.pull(s);
+        for u in under {
+            match u.kind {
+                UnderlayKind::Center => {
+                    self.flag("center_walk_underlay", true);
+                    self.put("center_walk_underlay_stitch_length_mm", u.length_mm);
+                    self.put("center_walk_underlay_repeats", u.repeats.map(f64::from));
+                }
+                UnderlayKind::Edge => {
+                    self.flag("contour_underlay", true);
+                    self.put("contour_underlay_inset_mm", u.inset_mm);
+                    self.put("contour_underlay_stitch_length_mm", u.length_mm);
+                }
+                UnderlayKind::Zigzag => {
+                    self.flag("zigzag_underlay", true);
+                    self.put("zigzag_underlay_inset_mm", u.inset_mm);
+                    self.size("zigzag_underlay_spacing_mm", "underlay spacing", &u.spacing_mm, None);
+                }
+                UnderlayKind::Rows => self.warn("underlay-left-out", Severity::Lost, "a satin has no underlay in rows"),
+            }
+        }
+    }
+
+    fn fill(&mut self, areas: &[Area], s: &Stitch, under: &[Underlay]) {
+        self.d = areas.iter().flat_map(|a| std::iter::once(&a.outline).chain(&a.holes)).cloned().collect::<Vec<_>>().join(" ");
+        self.put("angle", s.angle_deg);
+        self.size("row_spacing_mm", "spacing", &s.spacing_mm, None);
+        self.put("end_row_spacing_mm", s.spacing_end_mm);
+        match s.rows {
+            Some(Rows::Rings) => self.set.insert("fill_method".into(), "contour_fill".into()),
+            Some(Rows::Round) => self.set.insert("fill_method".into(), "circular_fill".into()),
+            Some(Rows::Bent) => {
+                self.warn("rows-became-straight", Severity::Changed, "rows that bend with both edges became straight rows");
+                None
+            }
+            Some(Rows::Straight) | None => None,
+        };
+        self.size("max_stitch_length_mm", "stitch length", &s.length_mm, None);
+        self.put("staggers", s.stagger.map(f64::from));
+        self.pull(s);
+        let rows: Vec<&Underlay> = under.iter().filter(|u| u.kind == UnderlayKind::Rows).collect();
+        if rows.len() < under.len() {
+            self.warn("underlay-left-out", Severity::Lost, "a fill only has underlay in rows");
+        }
+        self.flag("fill_underlay", !rows.is_empty());
+        let Some(first) = rows.first() else { return };
+        let same = |u: &&&Underlay| u.spacing_mm == first.spacing_mm && u.length_mm == first.length_mm && u.inset_mm == first.inset_mm;
+        if !rows.iter().all(|u| same(&u)) {
+            self.warn("underlay-changed", Severity::Changed, "all underlay layers use the settings of the first");
+        }
+        let angles: Vec<String> = rows.iter().filter_map(|u| u.angle_deg).map(|a| round(a).to_string()).collect();
+        if !angles.is_empty() {
+            self.set.insert("fill_underlay_angle".into(), angles.join(" "));
+        }
+        self.size("fill_underlay_row_spacing_mm", "underlay spacing", &first.spacing_mm, None);
+        self.put("fill_underlay_max_stitch_length_mm", first.length_mm);
+        self.put("fill_underlay_inset_mm", first.inset_mm);
+    }
+}

@@ -1,0 +1,13 @@
+[package]
+name = "plugin-common"
+description = "What the plugins in this project share: drawings, paths and the three commands"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+embroidery-intent.workspace = true
+serde_json.workspace = true
+roxmltree = "0.21.3"
+svgtypes = "0.16.2"
+i_overlay = "9.4.0"

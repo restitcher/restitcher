@@ -1,0 +1,617 @@
+//! The window: drop a file, choose a format, done. All the work is done by the core and its plugins, on a thread of their own.
+
+mod drawing;
+mod look;
+
+use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Ui};
+use embroidery_intent::{Document, Severity, Warning};
+use look::*;
+use restitcher_core::plugin::{self, Plugin};
+use restitcher_core::{choose, deliver, fit, Allow, Error};
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::Instant;
+
+/// Repositories that say they are a plugin. Nobody has to keep a list, and this project doesn't vouch for what is on it.
+const MORE_PLUGINS: &str = "https://github.com/topics/restitcher-plugin";
+
+/// A question only the system's own windows can answer.
+pub enum Ask {
+    Design(Vec<String>),
+    Plugin,
+    Save { folder: PathBuf, name: String, extension: String },
+    Folder(PathBuf),
+}
+pub type Answer = Box<dyn Fn(Ask, &eframe::Frame) -> Option<PathBuf>>;
+
+pub fn ask_the_system(what: Ask, frame: &eframe::Frame) -> Option<PathBuf> {
+    let window = rfd::FileDialog::new().set_parent(frame);
+    match what {
+        Ask::Design(extensions) => window.add_filter("Designs and fonts", &extensions).pick_file(),
+        Ask::Plugin => window.pick_file(),
+        Ask::Save { folder, name, extension } => window.set_directory(folder).set_file_name(name).add_filter(extension.clone(), &[extension]).save_file(),
+        Ask::Folder(folder) => window.set_directory(folder).pick_folder(),
+    }
+}
+
+/// A file that was read.
+struct Opened {
+    file: PathBuf,
+    doc: Document,
+    from: Plugin,
+    picture: Option<egui::ColorImage>,
+    texture: Option<egui::TextureHandle>,
+    light: bool,
+    facts: String,
+    /// The formats it can become, with what each would leave out.
+    choices: Vec<(Plugin, Option<String>)>,
+    chosen: usize,
+}
+
+enum Step {
+    Start,
+    Busy(&'static str, Instant),
+    Opened(Box<Opened>),
+    Saved { file: PathBuf, format: String, notes: Vec<(Severity, String)> },
+    Trouble { title: String, text: String, plugin_may_help: bool },
+    /// Not started yet: a plugin is a program, so the user says yes first.
+    NewPlugin(PathBuf),
+    Formats(Option<String>),
+}
+
+enum News {
+    Plugins(Vec<Plugin>, Vec<Error>, Option<String>),
+    Step(Step),
+}
+
+pub struct App {
+    pub plugins: Option<Vec<Plugin>>,
+    /// Plugins that didn't start, in words.
+    broken: Vec<String>,
+    step: Step,
+    ask: Answer,
+    /// Where added plugins go; `None` if there is no home folder.
+    pub folder: Option<PathBuf>,
+    news: (Sender<News>, Receiver<News>),
+    ctx: egui::Context,
+}
+
+impl App {
+    pub fn new(ctx: &egui::Context, ask: Answer, file: Option<PathBuf>) -> App {
+        look::set_up(ctx);
+        let mut app = App {
+            plugins: None,
+            broken: vec![],
+            step: Step::Start,
+            ask,
+            folder: plugin::folder(),
+            news: channel(),
+            ctx: ctx.clone(),
+        };
+        app.work(|| find(None));
+        if let Some(file) = file {
+            app.step = app.opening(file);
+        }
+        app
+    }
+
+    fn work(&self, job: impl FnOnce() -> News + Send + 'static) {
+        let (tell, ctx) = (self.news.0.clone(), self.ctx.clone());
+        std::thread::spawn(move || {
+            let news = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
+            let _ = tell.send(news.unwrap_or_else(|_| News::Step(trouble("Something went wrong", "Restitcher made a mistake with this file. Please report it.".into()))));
+            ctx.request_repaint();
+        });
+    }
+
+    /// A dropped or chosen file: a design, or a plugin.
+    fn opening(&self, file: PathBuf) -> Step {
+        if plugin::is_named_like_one(&file) {
+            return Step::NewPlugin(file);
+        }
+        let plugins = self.plugins.clone();
+        self.work(move || News::Step(read(&plugins.unwrap_or_else(|| plugin::find().0), file)));
+        busy("Opening")
+    }
+
+    fn convert(&mut self, frame: &eframe::Frame) {
+        let Step::Opened(o) = &self.step else { return };
+        let to = o.choices[o.chosen].0.clone();
+        let home = o.file.parent().unwrap_or(Path::new(".")).to_path_buf();
+        let target = target_name(o, &to);
+        let output = if to.info.extensions.contains(&target) {
+            // a font is a folder of files with fixed names
+            let Some(folder) = (self.ask)(Ask::Folder(home), frame) else { return };
+            folder.join(file_name(&o.doc.font.as_ref().map(|f| f.name.clone()).unwrap_or_default())).join(target)
+        } else {
+            let extension = target.rsplit('.').next().unwrap_or_default().to_string();
+            let Some(mut file) = (self.ask)(Ask::Save { folder: home, name: target, extension: extension.clone() }, frame) else { return };
+            if !file.to_string_lossy().to_lowercase().ends_with(&format!(".{extension}")) {
+                file.as_mut_os_string().push(format!(".{extension}"));
+                if file.exists() {
+                    self.step = trouble("That file exists already", format!("Choose another name than {}.", name_of(&file)));
+                    return;
+                }
+            }
+            file
+        };
+        if same(&output, &o.file) {
+            self.step = trouble("That is the file you opened", "Give the new one another name, so you keep both.".into());
+            return;
+        }
+        let (doc, from) = (o.doc.clone(), o.from.clone());
+        self.step = busy("Restitching");
+        self.work(move || {
+            // The system's window asked before replacing a file. A font's folder it didn't ask about, so nothing is replaced there.
+            let allow = Allow { loss: true, replace: doc.font.is_none() };
+            News::Step(match deliver(doc, &from, &to, &output, allow) {
+                Ok(report) => Step::Saved { file: output, format: to.info.name, notes: notes(&report.warnings) },
+                Err(e) => trouble("That didn't work", e.to_string()),
+            })
+        });
+    }
+
+    fn add_plugin(&mut self, file: PathBuf) {
+        let Some(folder) = self.folder.clone() else {
+            self.step = trouble("There is no place for plugins", "Your home folder was not found.".into());
+            return;
+        };
+        self.step = busy("Adding");
+        self.work(move || match plugin::add(&file, &folder) {
+            Ok(p) => find(Some(format!("{} is ready to use.", p.info.name))),
+            Err(e) => News::Step(trouble("This plugin didn't start", format!("{e}\n\nIs it the download for your system?"))),
+        });
+    }
+
+    fn listen(&mut self) {
+        while let Ok(news) = self.news.1.try_recv() {
+            match news {
+                News::Step(step) => self.step = step,
+                News::Plugins(list, broken, added) => {
+                    self.plugins = Some(list);
+                    self.broken = broken.iter().map(ToString::to_string).collect();
+                    if added.is_some() {
+                        self.step = Step::Formats(added);
+                    }
+                }
+            }
+        }
+    }
+}
+
+fn find(added: Option<String>) -> News {
+    let (list, broken) = plugin::find();
+    News::Plugins(list, broken, added)
+}
+
+fn busy(what: &'static str) -> Step {
+    Step::Busy(what, Instant::now())
+}
+
+fn trouble(title: &str, text: String) -> Step {
+    Step::Trouble { title: title.into(), text, plugin_may_help: false }
+}
+
+fn read(plugins: &[Plugin], file: PathBuf) -> Step {
+    // A font can be a folder; people drop that, not the file in it.
+    let file = Some(file.join("font.json")).filter(|f| f.is_file()).unwrap_or(file);
+    let name = name_of(&file).to_lowercase();
+    if !plugins.iter().any(|p| p.info.extensions.iter().any(|e| name.ends_with(&e.to_lowercase()))) {
+        let kind = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or("This kind of file".into());
+        let text = format!("{kind} can't be opened yet. Maybe there is a plugin for it.");
+        return Step::Trouble { title: "New to me".into(), text, plugin_may_help: true };
+    }
+    let result = choose(plugins, &file, None, true).and_then(|p| Ok((p, p.read(&file)?)));
+    let (from, doc) = match result {
+        Ok((p, doc)) => (p.clone(), doc),
+        Err(e) => return trouble("I can't open this one", e.to_string()),
+    };
+    if doc.walk().is_empty() {
+        return trouble("Nothing to sew", format!("There are no shapes in {}.", name_of(&file)));
+    }
+    let writers: Vec<&Plugin> = plugins.iter().filter(|p| p.info.writes.contains_key(&doc.kind) && p.info.id != from.info.id).collect();
+    if writers.is_empty() {
+        let what = if doc.font.is_some() { "font" } else { "design" };
+        let text = format!("This is a {what} for {}. None of your other formats can save a {what}; maybe there is a plugin that can.", from.info.name);
+        return Step::Trouble { title: "Nowhere to go".into(), text, plugin_may_help: true };
+    }
+    let choices = writers.into_iter().map(|p| (p.clone(), left_out(&doc, p))).collect();
+    let show = drawing::sample(&doc);
+    let picture = drawing::draw(show.as_ref().unwrap_or(&doc), [920, 520]);
+    let (light, facts) = (drawing::has_light_thread(&doc), drawing::facts(&doc));
+    Step::Opened(Box::new(Opened { file, doc, from, picture, texture: None, light, facts, choices, chosen: 0 }))
+}
+
+/// What this format has no place for, in words.
+fn left_out(doc: &Document, to: &Plugin) -> Option<String> {
+    let warnings = fit(&mut doc.clone(), to, true).ok()?;
+    let n = warnings.iter().filter(|w| w.severity == Severity::Lost).count();
+    match n {
+        0 => None,
+        1 => Some(format!("1 shape will be left out: {} has nothing like it.", to.info.name)),
+        _ => Some(format!("{n} shapes will be left out: {} has nothing like them.", to.info.name)),
+    }
+}
+
+/// Same messages together, the worst first.
+fn notes(warnings: &[Warning]) -> Vec<(Severity, String)> {
+    let mut count: BTreeMap<(std::cmp::Reverse<Severity>, &str), u32> = BTreeMap::new();
+    for w in warnings {
+        *count.entry((std::cmp::Reverse(w.severity), &w.message)).or_default() += w.count.unwrap_or(1);
+    }
+    let text = |m: &str, n: u32| if n > 1 { format!("{m} ({n}×)") } else { m.to_string() };
+    count.into_iter().map(|((s, m), n)| (s.0, text(m, n))).collect()
+}
+
+fn name_of(file: &Path) -> String {
+    file.file_name().unwrap_or_default().to_string_lossy().into_owned()
+}
+fn same(a: &Path, b: &Path) -> bool {
+    a == b || matches!((a.canonicalize(), b.canonicalize()), (Ok(a), Ok(b)) if a == b)
+}
+/// Letters that every system allows in a name.
+fn file_name(s: &str) -> String {
+    let ok: String = s.chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '-' }).collect();
+    let ok = ok.trim();
+    if ok.is_empty() { "Font".into() } else { ok.into() }
+}
+
+/// The opened file's name with the new ending. Formats that always use one name for their file (`font.json`) keep that.
+fn target_name(o: &Opened, to: &Plugin) -> String {
+    let fixed = to.info.extensions.iter().find(|e| !e.starts_with('.'));
+    let end = to.info.extensions.iter().find(|e| e.starts_with('.'));
+    let (Some(end), None) = (end, fixed.filter(|_| o.doc.font.is_some())) else {
+        return fixed.cloned().unwrap_or_default();
+    };
+    let name = name_of(&o.file);
+    let old = o.from.info.extensions.iter().filter(|e| name.to_lowercase().ends_with(&e.to_lowercase())).map(|e| e.len()).max().unwrap_or(0);
+    let stem = Some(&name[..name.len() - old]).filter(|s| !s.is_empty()).unwrap_or("design");
+    let new = format!("{stem}{end}");
+    if new.eq_ignore_ascii_case(&name) { format!("{stem} restitched{end}") } else { new }
+}
+
+fn show_in_folder(file: &Path) {
+    use std::process::Command;
+    let result = if cfg!(target_os = "macos") {
+        Command::new("open").arg("-R").arg(file).spawn()
+    } else if cfg!(windows) {
+        let mut select = std::ffi::OsString::from("/select,");
+        select.push(file);
+        Command::new("explorer").arg(select).spawn()
+    } else {
+        Command::new("xdg-open").arg(file.parent().unwrap_or(Path::new("."))).spawn()
+    };
+    if let Ok(mut child) = result {
+        std::thread::spawn(move || child.wait());
+    }
+}
+
+impl eframe::App for App {
+    fn clear_color(&self, _: &egui::Visuals) -> [f32; 4] {
+        CREAM.to_normalized_gamma_f32()
+    }
+
+    fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
+        self.listen();
+        let busy = matches!(self.step, Step::Busy(..));
+        let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
+        if let Some(file) = dropped.filter(|_| !busy) {
+            self.step = self.opening(file);
+        }
+        let hovering = !busy && ui.input(|i| !i.raw.hovered_files.is_empty());
+        let all = ui.max_rect();
+        ui.painter().rect_filled(all, 0.0, CREAM);
+        let page = Rect::from_min_max(all.min + vec2(22.0, if cfg!(target_os = "macos") { 34.0 } else { 22.0 }), all.max - vec2(22.0, 22.0));
+        let page = Rect::from_center_size(page.center(), vec2(page.width().min(680.0), page.height()));
+        if hovering {
+            return hover(ui, page);
+        }
+        let next = match &mut self.step {
+            Step::Start => self.start(ui, page, frame),
+            Step::Busy(what, since) => {
+                wait(ui, page, what, *since);
+                None
+            }
+            Step::Opened(o) => match opened(ui, page, o) {
+                Press::Nothing => None,
+                Press::Back => Some(Step::Start),
+                Press::Convert => {
+                    self.convert(frame);
+                    None
+                }
+            },
+            Step::Saved { file, format, notes } => saved(ui, page, file, format, notes),
+            Step::Trouble { title, text, plugin_may_help } => sorry(ui, page, title, text, *plugin_may_help),
+            Step::NewPlugin(file) => match new_plugin(ui, page, file) {
+                Some(true) => {
+                    let file = file.clone();
+                    self.add_plugin(file);
+                    None
+                }
+                Some(false) => Some(Step::Start),
+                None => None,
+            },
+            Step::Formats(_) => self.formats(ui, page, frame),
+        };
+        if let Some(step) = next {
+            self.step = step;
+        }
+    }
+}
+
+fn row(page: Rect, bottom: f32, height: f32, wide: f32) -> Rect {
+    Rect::from_center_size(pos2(page.center().x, page.bottom() - bottom - height / 2.0), vec2(wide.min(page.width()), height))
+}
+fn words(page: Rect, y: f32, height: f32) -> Rect {
+    Rect::from_center_size(pos2(page.center().x, y), vec2(page.width() - 48.0, height))
+}
+fn time(ui: &Ui) -> f32 {
+    ui.input(|i| i.time) as f32
+}
+
+fn hover(ui: &mut Ui, page: Rect) {
+    shape(ui, page, 56.0, MINT);
+    let c = page.center();
+    spool(ui, c - vec2(0.0, 40.0), 150.0, time(ui) * 4.0);
+    say(ui, words(page, c.y + 86.0, 40.0), "Let go!", 32.0, true, INK);
+    ui.ctx().request_repaint();
+}
+
+fn wait(ui: &mut Ui, page: Rect, what: &str, since: Instant) {
+    let back = mix(CREAM, PEACH, 0.45);
+    shape(ui, page, 56.0, back);
+    // most work is done before anyone could read this, so it comes up slowly instead of flashing
+    let strength = ((since.elapsed().as_secs_f32() - 0.15) * 4.0).clamp(0.0, 1.0);
+    let c = page.center() - vec2(0.0, 26.0);
+    sewing_ring(ui, c, 62.0, time(ui), back, strength);
+    say(ui, words(page, c.y + 112.0, 34.0), what, 24.0, true, mix(back, INK, strength));
+    ui.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+}
+
+enum Press {
+    Nothing,
+    Back,
+    Convert,
+}
+
+impl App {
+    fn start(&self, ui: &mut Ui, page: Rect, frame: &eframe::Frame) -> Option<Step> {
+        let mut drop = page;
+        drop.max.y -= 62.0;
+        shape(ui, drop, 56.0, PEACH);
+        let c = drop.center();
+        sewn_button(ui, drop.left_top() + vec2(74.0, 78.0), 25.0, LILAC, PEACH, 0.3);
+        sewn_button(ui, drop.right_bottom() - vec2(70.0, 84.0), 20.0, MINT, PEACH, 0.9);
+        sewn_button(ui, drop.right_top() + vec2(-96.0, 62.0), 13.0, BUTTER, PEACH, 0.6);
+        spool(ui, c - vec2(14.0, 96.0), 138.0, 0.6);
+        say(ui, words(drop, c.y + 22.0, 40.0), "Drop a design here", 30.0, true, INK);
+        say(ui, words(drop, c.y + 56.0, 26.0), "and take it to another program", 17.0, false, SOFT_INK);
+        let mut next = None;
+        if button(ui, Rect::from_center_size(c + vec2(0.0, 116.0), vec2(184.0, 54.0)), "Choose a file", CORAL, 19.0) {
+            let mut ends: Vec<String> = self.plugins.iter().flatten().flat_map(|p| &p.info.extensions).filter_map(|e| Some(e.rsplit('.').next()?.into())).collect();
+            ends.sort();
+            ends.dedup();
+            next = (self.ask)(Ask::Design(ends), frame);
+        }
+        let n = self.plugins.as_ref().map_or(0, Vec::len);
+        let label = if n == 0 { "Formats".to_string() } else { format!("{n} formats") };
+        if button(ui, row(page, 0.0, 42.0, 150.0), &label, BUTTER, 16.0) {
+            return Some(Step::Formats(None));
+        }
+        next.map(|file| self.opening(file))
+    }
+
+    fn formats(&self, ui: &mut Ui, page: Rect, frame: &eframe::Frame) -> Option<Step> {
+        let Step::Formats(news) = &self.step else { return None };
+        if icon(ui, page.left_top() + vec2(20.0, 20.0), "Back", Icon::Back, LILAC) {
+            return Some(Step::Start);
+        }
+        say(ui, words(page, page.top() + 20.0, 32.0), "Formats", 25.0, true, INK);
+        let list = Rect::from_min_max(page.min + vec2(0.0, 58.0), page.max - vec2(0.0, 76.0));
+        let mut gone = None;
+        let mut area = ui.new_child(egui::UiBuilder::new().max_rect(list));
+        egui::ScrollArea::vertical().auto_shrink(false).show(&mut area, |ui| {
+            ui.spacing_mut().item_spacing.y = 10.0;
+            if let Some(text) = news {
+                let (r, _) = ui.allocate_exact_size(vec2(list.width(), 52.0), egui::Sense::hover());
+                shape(ui, r, 26.0, CORAL);
+                say_short(ui, r.shrink2(vec2(20.0, 0.0)), text, 17.0, true, INK);
+            }
+            // the ones the user added first: a new one shouldn't have to be looked for
+            let mine = |p: &Plugin| self.folder.as_deref().zip(p.program.parent()).is_some_and(|(f, at)| same(f, at));
+            let (own, came_along): (Vec<&Plugin>, Vec<&Plugin>) = self.plugins.iter().flatten().partition(|p| mine(p));
+            for (i, p) in own.iter().chain(&came_along).enumerate() {
+                let (r, _) = ui.allocate_exact_size(vec2(list.width(), 66.0), egui::Sense::hover());
+                shape(ui, r, 30.0, PASTELS[i % PASTELS.len()]);
+                let what = match (p.info.reads.is_empty(), p.info.writes.is_empty()) {
+                    (false, false) => "opens and saves",
+                    (false, true) => "opens",
+                    _ => "saves",
+                };
+                let mut at = |y: f32, text: &str, size: f32, strong: bool, color: Color32| {
+                    let r = Rect::from_min_size(r.min + vec2(56.0, y), vec2(r.width() - 112.0, size * 1.4));
+                    say_short(ui, r, text, size, strong, color);
+                };
+                at(9.0, &p.info.name, 19.0, true, INK);
+                at(35.0, &format!("{what} {}", p.info.extensions.join("  ")), 14.0, false, SOFT_INK);
+                if i < own.len() && icon(ui, pos2(r.right() - 34.0, r.center().y), &format!("Remove {}", p.info.name), Icon::Remove, PAPER) {
+                    gone = Some(p.info.id.clone());
+                }
+            }
+            for text in &self.broken {
+                let galley = ui.painter().layout(format!("Skipped: {text}"), font(14.0, false), INK, list.width() - 52.0);
+                let (r, _) = ui.allocate_exact_size(vec2(list.width(), galley.size().y + 28.0), egui::Sense::hover());
+                shape(ui, r, 26.0, PINK);
+                ui.painter().galley(r.min + vec2(26.0, 14.0), galley, INK);
+            }
+        });
+        if let (Some(id), Some(folder)) = (gone, self.folder.clone()) {
+            self.work(move || match plugin::remove(&id, &folder) {
+                Ok(()) => find(None),
+                Err(e) => News::Step(trouble("It is still there", e.to_string())),
+            });
+        }
+        let half = (page.width() - 12.0) / 2.0;
+        let bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 56.0), vec2(half, 56.0));
+        if button(ui, bottom, "Add a plugin", CORAL, 18.0) {
+            return (self.ask)(Ask::Plugin, frame).map(|file| {
+                if plugin::is_named_like_one(&file) {
+                    return Step::NewPlugin(file);
+                }
+                trouble("That isn't a plugin", format!("A plugin is a program called {}NAME.", plugin::PREFIX))
+            });
+        }
+        if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Find plugins", BUTTER, 18.0) {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(MORE_PLUGINS));
+        }
+        None
+    }
+}
+
+fn opened(ui: &mut Ui, page: Rect, o: &mut Opened) -> Press {
+    if icon(ui, page.left_top() + vec2(20.0, 20.0), "Back", Icon::Back, LILAC) {
+        return Press::Back;
+    }
+    let head = Rect::from_center_size(pos2(page.center().x, page.top() + 20.0), vec2(page.width() - 110.0, 30.0));
+    let title = o.doc.font.as_ref().map(|f| f.name.clone()).unwrap_or_else(|| name_of(&o.file));
+    say_short(ui, head, &title, 20.0, true, INK);
+
+    // from the bottom up: the button, a warning if there is one, the choices, and the picture gets the rest
+    let warning = o.choices[o.chosen].1.clone();
+    let mut y = page.bottom() - 60.0;
+    let go = button(ui, Rect::from_min_size(pos2(page.left(), y), vec2(page.width(), 60.0)), if warning.is_some() { "Convert anyway" } else { "Convert" }, CORAL, 21.0);
+    if let Some(text) = &warning {
+        y -= 52.0;
+        let r = Rect::from_min_size(pos2(page.left(), y), vec2(page.width(), 42.0));
+        shape(ui, r, 21.0, PINK);
+        say_short(ui, r.shrink2(vec2(18.0, 0.0)), text, 15.0, false, INK);
+    }
+    let mut rows: Vec<(f32, Vec<(usize, f32)>)> = vec![];
+    for (i, (p, _)) in o.choices.iter().enumerate() {
+        let w = (width(ui, &p.info.name, 17.0, true) + 64.0).min(page.width());
+        match rows.last_mut() {
+            Some((sum, r)) if *sum + 10.0 + w <= page.width() => {
+                *sum += 10.0 + w;
+                r.push((i, w));
+            }
+            _ => rows.push((w, vec![(i, w)])),
+        }
+    }
+    y -= 18.0 + rows.len() as f32 * 56.0 - 10.0;
+    let mut chosen = o.chosen;
+    for (n, (sum, r)) in rows.iter().enumerate() {
+        let mut x = page.center().x - sum / 2.0;
+        for (i, w) in r {
+            let at = Rect::from_min_size(pos2(x, y + n as f32 * 56.0), vec2(*w, 46.0));
+            if choice(ui, at, &o.choices[*i].0.info.name, PASTELS[i % PASTELS.len()], *i == o.chosen) {
+                chosen = *i;
+            }
+            x += w + 10.0;
+        }
+    }
+    o.chosen = chosen;
+    y -= 34.0;
+    say(ui, words(page, y + 14.0, 24.0), "Take it to", 16.0, false, SOFT_INK);
+
+    let card = Rect::from_min_max(page.min + vec2(0.0, 54.0), pos2(page.right(), y - 8.0));
+    shape(ui, card, 44.0, if o.light { deeper(SKY, 0.35) } else { PAPER });
+    if let Some(p) = o.picture.take() {
+        o.texture = Some(ui.ctx().load_texture("design", p, egui::TextureOptions::LINEAR));
+    }
+    if let Some(t) = &o.texture {
+        let room = Rect::from_min_max(card.min + vec2(24.0, 20.0), card.max - vec2(24.0, 44.0));
+        let size = t.resolution_vec2() * (room.width() / t.resolution_vec2().x).min(room.height() / t.resolution_vec2().y);
+        let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
+        ui.painter().image(t.id(), Rect::from_center_size(room.center(), size), uv, Color32::WHITE);
+    }
+    say_short(ui, words(card, card.bottom() - 24.0, 22.0), &format!("{} · {}", o.from.info.name, o.facts), 15.0, false, if o.light { INK } else { SOFT_INK });
+    if go { Press::Convert } else { Press::Nothing }
+}
+
+fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity, String)]) -> Option<Step> {
+    let mut card = page;
+    card.max.y -= 74.0;
+    shape(ui, card, 56.0, MINT);
+    let top = if notes.is_empty() { card.center().y - 66.0 } else { card.top() + 78.0 };
+    let c = pos2(card.center().x, top);
+    ui.painter().circle_filled(c, 46.0, PAPER);
+    tick(ui, c, 19.0, 7.5, deeper(MINT, 1.0));
+    say(ui, words(card, top + 78.0, 38.0), &format!("Ready for {format}"), 27.0, true, INK);
+    say_short(ui, words(card, top + 108.0, 26.0), &name_of(file), 17.0, false, SOFT_INK);
+    if !notes.is_empty() {
+        let list = Rect::from_min_max(pos2(card.left() + 22.0, top + 136.0), card.max - vec2(22.0, 22.0));
+        let mut area = ui.new_child(egui::UiBuilder::new().max_rect(list));
+        egui::ScrollArea::vertical().auto_shrink(false).show(&mut area, |ui| {
+            ui.spacing_mut().item_spacing.y = 8.0;
+            for (severity, text) in notes {
+                let (what, fill) = match severity {
+                    Severity::Lost => ("Left out: ", PINK),
+                    Severity::Changed => ("Changed: ", BUTTER),
+                    Severity::Info => ("", PAPER),
+                };
+                let galley = ui.painter().layout(format!("{what}{text}"), font(15.0, false), INK, list.width() - 40.0);
+                let (r, _) = ui.allocate_exact_size(vec2(list.width(), galley.size().y + 22.0), egui::Sense::hover());
+                shape(ui, r, 21.0, fill);
+                say(ui, r.shrink2(vec2(20.0, 11.0)), &format!("{what}{text}"), 15.0, false, INK);
+            }
+        });
+    }
+    let half = (page.width() - 12.0) / 2.0;
+    let bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 58.0), vec2(half, 58.0));
+    if button(ui, bottom, "Show file", BUTTER, 19.0) {
+        show_in_folder(file);
+    }
+    button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Convert another", CORAL, 19.0).then_some(Step::Start)
+}
+
+fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: bool) -> Option<Step> {
+    let mut card = page;
+    card.max.y -= 74.0;
+    shape(ui, card, 56.0, PINK);
+    let c = card.center() - vec2(0.0, 90.0);
+    sewn_button(ui, c, 44.0, PAPER, PINK, 0.4);
+    say(ui, words(card, c.y + 82.0, 36.0), title, 26.0, true, INK);
+    let room = Rect::from_min_max(pos2(card.left() + 36.0, c.y + 108.0), card.max - vec2(36.0, 24.0));
+    let mut area = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(egui::Layout::top_down(egui::Align::Center)));
+    egui::ScrollArea::vertical().auto_shrink(false).show(&mut area, |ui| {
+        ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(text).font(font(17.0, false)).color(INK)).wrap()));
+    });
+    let half = (page.width() - 12.0) / 2.0;
+    let mut bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 58.0), vec2(page.width(), 58.0));
+    if plugin_may_help {
+        bottom.set_width(half);
+        if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Find plugins", BUTTER, 19.0) {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(MORE_PLUGINS));
+        }
+    }
+    button(ui, bottom, "Try another file", CORAL, 19.0).then_some(Step::Start)
+}
+
+/// Yes, no or nothing yet.
+fn new_plugin(ui: &mut Ui, page: Rect, file: &Path) -> Option<bool> {
+    let mut card = page;
+    card.max.y -= 74.0;
+    shape(ui, card, 56.0, LILAC);
+    let c = card.center() - vec2(0.0, 112.0);
+    sewn_button(ui, c, 46.0, BUTTER, LILAC, 0.4);
+    say(ui, words(card, c.y + 88.0, 38.0), "Add this plugin?", 28.0, true, INK);
+    say_short(ui, words(card, c.y + 122.0, 26.0), &name_of(file), 16.0, false, SOFT_INK);
+    let text = "It teaches Restitcher a new format. A plugin is a program and can do anything you can do on this computer, so only add one from someone you trust.";
+    say(ui, words(card, c.y + 186.0, 90.0), text, 16.5, false, INK);
+    let half = (page.width() - 12.0) / 2.0;
+    let bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 58.0), vec2(half, 58.0));
+    if button(ui, bottom, "No thanks", BUTTER, 19.0) {
+        return Some(false);
+    }
+    button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Add it", CORAL, 19.0).then_some(true)
+}
+
+/// Our own icon, drawn like everything else. A test makes the picture from it.
+pub fn icon_art(ui: &mut Ui) {
+    let all = ui.max_rect();
+    ui.painter().rect_filled(all, 0.0, PEACH);
+    let s = all.width();
+    sewn_button(ui, all.min + vec2(0.75, 0.27) * s, 0.08 * s, LILAC, PEACH, 0.3);
+    spool(ui, all.center() - vec2(0.12, -0.01) * s, 0.54 * s, 0.6);
+}

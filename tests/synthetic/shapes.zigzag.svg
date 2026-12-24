@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Drawn by hand for this project: one of everything the ZigZag plugin reads. -->
+<svg xmlns="http://www.w3.org/2000/svg" width="80mm" height="60mm" viewBox="0 0 160 120" data-zigzag="fabric=knit overlaps=0 hat=0 hoop=130x180">
+  <style>.dark{fill:#22334a} .line{fill:none;stroke:#c33b2e;stroke-width:1}</style>
+  <g id="Ground_fill_a=30">
+    <path id="plate_s=0.4_l=3.5_ua=60" class="dark" fill-rule="evenodd" d="M4 4H76V56H4Z M20 16H60V44H20Z"/>
+    <rect id="patch_fu=none_pc=0.1_t=2E8B57" class="dark" x="84" y="4" width="30" height="20"/>
+  </g>
+  <path id="ring_satin_s=0.38_trim" fill="#e0a030" fill-rule="evenodd" d="M130 4a14 14 0 1 0 .01 0Z M130 10a8 8 0 1 0 .01 0Z"/>
+  <path id="leaf_satin" fill="#2e8b57" d="M84 60C100 44 124 44 150 60C124 72 100 72 84 60Z"
+    data-zigzag-satin="{&quot;version&quot;:2,&quot;invalid&quot;:false,&quot;reverse&quot;:false,&quot;angles&quot;:[[1,[105,45],[110,75]],[2,[130,45],[126,75]]],&quot;slices&quot;:[]}"/>
+  <path id="bow_satin_ul=center+zigzag" fill="none" stroke="#c33b2e" stroke-width=".6" d="M8 80C30 64 50 64 72 80 M76 90C52 74 28 74 4 90 M39 64L41 82"/>
+  <path id="stem_satin" fill="none" stroke="#2e8b57" stroke-width="5" d="M84 90C100 80 120 100 150 86"/>
+  <path id="vein_run_r=3_l=2" class="line" d="M8 100L40 108L72 100"/>
+  <path id="dots_manual_stop" class="line" d="M84 104L90 110L96 104L102 110"/>
+  <circle id="rings_contour_s=0.6" fill="#e0a030" cx="130" cy="106" r="10"/>
+</svg>

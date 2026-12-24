@@ -1,0 +1,26 @@
+{
+ "name": "Test Blocks",
+ "size": 20,
+ "min_scale": 0.5,
+ "max_scale": 2,
+ "leading": 113.3858,
+ "horiz_adv_x_space": 30.2362,
+ "horiz_adv_x_default": null,
+ "horiz_adv_x": {
+  "H": 64.252,
+  "I": 26.4567,
+  "ب.fina": 60.4724
+ },
+ "kerning_pairs": {
+  "H I": 5.6693,
+  "HI": 5.6693,
+  "I  ": 1.8898,
+  "  H": -1.8898,
+  "H .": 0
+ },
+ "font_license": "MIT OR Apache-2.0",
+ "auto_satin": false,
+ "default_variant": "ltr",
+ "text_direction": "ltr",
+ "description": "A few blocks for tests"
+}

@@ -1,0 +1,56 @@
+{
+ "formatVersion": "2.2.0",
+ "appVersion": "1.5.0",
+ "savedAt": "1970-01-01T00:00:00.000Z",
+ "genesis": {
+  "designUuid": "00000000-0000-4000-8000-000000000010",
+  "title": "shapes",
+  "blocks": [],
+  "vectorObjects": [],
+  "referenceImages": [],
+  "sceneTree": {
+   "folders": {},
+   "children": [
+    [
+     "",
+     []
+    ]
+   ]
+  },
+  "stitchOrder": [],
+  "palette": [
+   {
+    "id": "p1",
+    "hex": "#cc2233",
+    "name": "Red"
+   },
+   {
+    "id": "p2",
+    "hex": "#118844",
+    "name": "Leaf green"
+   }
+  ],
+  "activePaletteColorId": "p1",
+  "connectionOverrides": [],
+  "currentColor": "#cc2233",
+  "currentColorName": "Red",
+  "guides": [],
+  "catalogMappings": [],
+  "activeHoopName": null,
+  "fabricPresetId": "cotton"
+ },
+ "cursor": 10,
+ "log": [
+  {"id": "00000000-0000-4000-8000-000000000003", "type": "vector.add", "schemaVersion": 1, "timestamp": 3, "payload": {"id": "plate", "shape": {"contours": [{"id": "00000000-0000-4000-8000-000000000001", "closed": true, "points": [{"x": -30, "y": 0, "nodeType": "corner"}, {"x": 0, "y": 0, "nodeType": "corner"}, {"x": 0, "y": 20, "nodeType": "corner"}, {"x": -30, "y": 20, "nodeType": "corner"}]}, {"id": "00000000-0000-4000-8000-000000000002", "closed": true, "points": [{"x": -20, "y": 6, "nodeType": "corner"}, {"x": -10, "y": 6, "nodeType": "corner"}, {"x": -10, "y": 14, "nodeType": "corner"}, {"x": -20, "y": 14, "nodeType": "corner"}]}]}, "color": "#cc2233", "color_name": "Red", "fillParams": {"fillType": "tatami", "angle": 30, "rowSpacing": 0.4, "stitchLength": 3.5, "tatamiBackstitch": "borderline", "fillUnderlay": true, "fillUnderlayStyle": "double", "fillUnderlayEdgeRun": true}, "transform": [1, 0, 0, 1, 0, 0], "visible": true, "locked": false, "customName": "Plate", "bounding_box": [-30, 0, 0, 20]}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-000000000004", "type": "vector.add", "schemaVersion": 1, "timestamp": 4, "payload": {"id": "leaf", "shape": {"contours": [{"id": "l", "closed": false, "points": [{"x": 8, "y": 0, "nodeType": "corner"}, {"x": 6, "y": 8, "nodeType": "corner"}, {"x": 8, "y": 20, "nodeType": "corner"}]}, {"id": "r", "closed": false, "points": [{"x": 13, "y": 0, "nodeType": "corner"}, {"x": 16, "y": 10, "nodeType": "corner"}, {"x": 13, "y": 20, "nodeType": "corner"}]}], "parametric": {"kind": "satin_column", "leftRailContourId": "l", "rightRailContourId": "r", "rungs": [], "closed": false}}, "color": "#118844", "color_name": "Leaf green", "fillParams": {"fillType": "satin", "satinSpacing": 0.4, "satinPullCompensation": 0.2, "satinCornerMethod": "none", "satinUnderlayBands": true}, "transform": [1, 0, 0, 1, 0, 0], "visible": true, "locked": false, "bounding_box": [6, 0, 16, 20]}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-000000000006", "type": "vector.add", "schemaVersion": 1, "timestamp": 6, "payload": {"id": "stem", "shape": {"contours": [{"id": "00000000-0000-4000-8000-000000000005", "closed": false, "points": [{"x": 10, "y": -12, "nodeType": "corner"}, {"x": 10, "y": 0, "nodeType": "corner"}]}]}, "color": "#118844", "color_name": "Leaf green", "fillParams": {"fillType": "running", "runningStitchLength": 2.5}, "transform": [1, 0, 0, 1, 0, 0], "visible": true, "locked": false, "bounding_box": [10, -12, 10, 0]}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-000000000008", "type": "vector.add", "schemaVersion": 1, "timestamp": 8, "payload": {"id": "gone", "shape": {"contours": [{"id": "00000000-0000-4000-8000-000000000007", "closed": true, "points": [{"x": 50, "y": 0, "nodeType": "corner"}, {"x": 60, "y": 0, "nodeType": "corner"}, {"x": 60, "y": 10, "nodeType": "corner"}]}]}, "color": "#cc2233", "color_name": "Red", "fillParams": {"fillType": "tatami"}, "transform": [1, 0, 0, 1, 0, 0], "visible": true, "locked": false, "bounding_box": [50, 0, 60, 10]}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-000000000009", "type": "vector.delete", "schemaVersion": 1, "timestamp": 9, "payload": {"ids": ["gone"]}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-00000000000a", "type": "vector.update_transform", "schemaVersion": 1, "timestamp": 10, "payload": {"id": "stem", "transform": [1, 0, 0, 1, 2, 0]}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-00000000000b", "type": "scene.create", "schemaVersion": 1, "timestamp": 11, "payload": {"id": "scene-1", "name": "Plant", "parentId": null, "insertIndex": 0}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-00000000000c", "type": "scene.reparent", "schemaVersion": 1, "timestamp": 12, "payload": {"ids": ["leaf", "stem"], "newParentId": "scene-1", "newIndex": 0}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-00000000000d", "type": "stitch.reorder_many", "schemaVersion": 1, "timestamp": 13, "payload": {"ids": ["stem"], "beforeId": "leaf"}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-00000000000e", "type": "connection.set_override", "schemaVersion": 1, "timestamp": 14, "payload": {"key": "stem|leaf", "type": "connected"}, "author": {"kind": "user"}},
+  {"id": "00000000-0000-4000-8000-00000000000f", "type": "vector.delete", "schemaVersion": 1, "timestamp": 15, "payload": {"ids": ["plate"]}, "author": {"kind": "user"}}
+ ]
+}

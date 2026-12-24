@@ -1,0 +1,18 @@
+[package]
+name = "restitcher-plugin-inkstitch"
+description = "Ink/Stitch designs and fonts, as a Restitcher plugin"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+embroidery-intent.workspace = true
+plugin-common.workspace = true
+serde_json.workspace = true
+lzma-rs = "0.3.0"
+roxmltree = "0.21.3"
+svgtypes = "0.16.2"
+
+[dev-dependencies]
+restitcher-core.workspace = true
+tempfile = "3.27.0"
