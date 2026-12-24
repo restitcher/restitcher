@@ -45,7 +45,8 @@ pub struct Plugin {
 impl Plugin {
     pub fn load(program: &Path) -> Result<Plugin, Error> {
         let program = full_path(program).map_err(|e| Error::Plugin(format!("{}: {e}", program.display())))?;
-        let out = run(&program, &["info".as_ref()], None, Duration::from_secs(10))?;
+        // The first start can take long: the system looks a new program over, and Python has to wake up.
+        let out = run(&program, &["info".as_ref()], None, Duration::from_secs(30))?;
         let info: Info = serde_json::from_slice(&out)
             .map_err(|e| Error::Plugin(format!("{}: `info` is not understood: {e}", program.display())))?;
         if info.contract != CONTRACT {
@@ -163,10 +164,15 @@ pub fn remove(id: &str, folder: &Path) -> Result<(), Error> {
 
 /// Every plugin in `RESTITCHER_PLUGIN_PATH`, among the user's own and next to this program. Never the current folder.
 pub fn find() -> (Vec<Plugin>, Vec<Error>) {
+    find_with(folder().as_deref())
+}
+
+/// The same with another folder for the user's own plugins.
+pub fn find_with(own: Option<&Path>) -> (Vec<Plugin>, Vec<Error>) {
     let mut folders: Vec<PathBuf> = std::env::var_os(PATH_VAR)
         .map(|v| std::env::split_paths(&v).filter(|p| p.is_absolute()).collect())
         .unwrap_or_default();
-    folders.extend(folder());
+    folders.extend(own.map(Path::to_path_buf));
     folders.extend(std::env::current_exe().ok().and_then(|p| p.parent().map(Path::to_path_buf)));
     search(folders)
 }

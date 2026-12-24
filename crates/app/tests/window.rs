@@ -21,13 +21,12 @@ fn sample(name: &str) -> PathBuf {
 }
 
 fn window(file: Option<PathBuf>) -> (Window, Hands) {
-    static HOME: Once = Once::new();
-    HOME.call_once(|| {
-        let home = std::env::temp_dir().join(format!("restitcher-app-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&home); // from an earlier run with the same number
-        for name in ["APPDATA", "HOME", "XDG_DATA_HOME"] {
-            std::env::set_var(name, &home); // nobody's own plugin folder is touched
-        }
+    window_with(None, file)
+}
+/// With a folder for added plugins. The user's own one is never touched.
+fn window_with(folder: Option<PathBuf>, file: Option<PathBuf>) -> (Window, Hands) {
+    static PLUGINS: Once = Once::new();
+    PLUGINS.call_once(|| {
         // the plugins are built in a folder above the one the tests are in; how far above depends on the version of cargo
         let plugin = format!("restitcher-plugin-inkstitch{}", std::env::consts::EXE_SUFFIX);
         let test = std::env::current_exe().unwrap();
@@ -46,7 +45,7 @@ fn window(file: Option<PathBuf>) -> (Window, Hands) {
         });
         h.0.pop()
     };
-    let w = Harness::builder().with_size(vec2(540.0, 600.0)).with_pixels_per_point(2.0).build_eframe(move |cc| App::new(&cc.egui_ctx, Box::new(ask), file));
+    let w = Harness::builder().with_size(vec2(540.0, 600.0)).with_pixels_per_point(2.0).build_eframe(move |cc| App::new(&cc.egui_ctx, Box::new(ask), folder, file));
     (w, hands)
 }
 
@@ -57,7 +56,7 @@ fn until(w: &mut Window, label: &str) {
         if w.query_by_label(label).is_some() {
             return w.run_steps(20); // let the small movements finish
         }
-        if start.elapsed() > Duration::from_secs(30) {
+        if start.elapsed() > Duration::from_secs(60) {
             panic!("never saw {label:?}, only {:?}", labels(w));
         }
         std::thread::sleep(Duration::from_millis(15));
@@ -215,13 +214,13 @@ fn the_keyboard_is_enough() {
 #[test]
 fn a_plugin_is_added_after_a_yes_and_can_go_again() {
     let d = tempfile::tempdir().unwrap();
+    let folder = d.path().join("own");
     // the template, as someone would download it
     let file = d.path().join("restitcher-plugin-dots-any-system.py");
     std::fs::copy(root().join("examples/plugin-template/restitcher-plugin-dots.py"), &file).unwrap();
-    let (mut w, hands) = window(Some(file.clone()));
+    let (mut w, hands) = window_with(Some(folder.clone()), Some(file.clone()));
     until(&mut w, "Add this plugin?");
     picture(&mut w, "9-new-plugin");
-    let folder = w.state().folder.clone().unwrap();
     press(&mut w, "No thanks");
     assert!(!folder.join("restitcher-plugin-dots.py").exists(), "nothing happens without a yes");
 
@@ -238,7 +237,7 @@ fn a_plugin_is_added_after_a_yes_and_can_go_again() {
     assert!(folder.join("restitcher-plugin-dots.py").exists());
     press(&mut w, &format!("Remove {name}"));
     let start = Instant::now();
-    while w.query_by_label(name).is_some() && start.elapsed() < Duration::from_secs(20) {
+    while w.query_by_label(name).is_some() && start.elapsed() < Duration::from_secs(60) {
         std::thread::sleep(Duration::from_millis(15));
         w.run_steps(5);
     }

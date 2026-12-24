@@ -2,6 +2,7 @@
 
 use eframe::egui;
 use restitcher_app::{ask_the_system, App};
+use restitcher_core::plugin;
 
 fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon.png")).expect("our own icon is fine");
@@ -16,5 +17,5 @@ fn main() -> eframe::Result {
     }
     let options = eframe::NativeOptions { viewport: window, ..Default::default() };
     let file = std::env::args_os().nth(1).map(Into::into);
-    eframe::run_native("Restitcher", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, Box::new(ask_the_system), file)))))
+    eframe::run_native("Restitcher", options, Box::new(|cc| Ok(Box::new(App::new(&cc.egui_ctx, Box::new(ask_the_system), plugin::folder(), file)))))
 }

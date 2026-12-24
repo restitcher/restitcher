@@ -72,24 +72,24 @@ pub struct App {
     step: Step,
     ask: Answer,
     /// Where added plugins go; `None` if there is no home folder.
-    pub folder: Option<PathBuf>,
+    folder: Option<PathBuf>,
     news: (Sender<News>, Receiver<News>),
     ctx: egui::Context,
 }
 
 impl App {
-    pub fn new(ctx: &egui::Context, ask: Answer, file: Option<PathBuf>) -> App {
+    pub fn new(ctx: &egui::Context, ask: Answer, folder: Option<PathBuf>, file: Option<PathBuf>) -> App {
         look::set_up(ctx);
         let mut app = App {
             plugins: None,
             broken: vec![],
             step: Step::Start,
             ask,
-            folder: plugin::folder(),
+            folder,
             news: channel(),
             ctx: ctx.clone(),
         };
-        app.work(|| find(None));
+        app.look_for_plugins();
         if let Some(file) = file {
             app.step = app.opening(file);
         }
@@ -105,13 +105,18 @@ impl App {
         });
     }
 
+    fn look_for_plugins(&self) {
+        let folder = self.folder.clone();
+        self.work(move || find(folder.as_deref(), None));
+    }
+
     /// A dropped or chosen file: a design, or a plugin.
     fn opening(&self, file: PathBuf) -> Step {
         if plugin::is_named_like_one(&file) {
             return Step::NewPlugin(file);
         }
-        let plugins = self.plugins.clone();
-        self.work(move || News::Step(read(&plugins.unwrap_or_else(|| plugin::find().0), file)));
+        let (plugins, folder) = (self.plugins.clone(), self.folder.clone());
+        self.work(move || News::Step(read(&plugins.unwrap_or_else(|| plugin::find_with(folder.as_deref()).0), file)));
         busy("Opening")
     }
 
@@ -159,7 +164,7 @@ impl App {
         };
         self.step = busy("Adding");
         self.work(move || match plugin::add(&file, &folder) {
-            Ok(p) => find(Some(format!("{} is ready to use.", p.info.name))),
+            Ok(p) => find(Some(&folder), Some(format!("{} is ready to use.", p.info.name))),
             Err(e) => News::Step(trouble("This plugin didn't start", format!("{e}\n\nIs it the download for your system?"))),
         });
     }
@@ -180,8 +185,8 @@ impl App {
     }
 }
 
-fn find(added: Option<String>) -> News {
-    let (list, broken) = plugin::find();
+fn find(folder: Option<&Path>, added: Option<String>) -> News {
+    let (list, broken) = plugin::find_with(folder);
     News::Plugins(list, broken, added)
 }
 
@@ -448,7 +453,7 @@ impl App {
         });
         if let (Some(id), Some(folder)) = (gone, self.folder.clone()) {
             self.work(move || match plugin::remove(&id, &folder) {
-                Ok(()) => find(None),
+                Ok(()) => find(Some(&folder), None),
                 Err(e) => News::Step(trouble("It is still there", e.to_string())),
             });
         }

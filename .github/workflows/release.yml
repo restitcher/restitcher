@@ -12,6 +12,7 @@ permissions:
 jobs:
   build:
     strategy:
+      fail-fast: false
       matrix:
         include:
           # musl: one program that runs on every Linux, whatever its age. The app needs the system's own graphics, so that one is built with gnu
