@@ -1,5 +1,6 @@
 # Push a tag like v0.2.0 (the version in Cargo.toml) and this makes a DRAFT release with downloads.
 # Nobody sees it until someone reads it over and presses Publish. Started by hand, it only builds the files.
+# The macOS download is tested, built and packed on a Mac of ours and added to the draft: GitHub has none free for us.
 name: Release
 on:
   push:
@@ -18,7 +19,6 @@ jobs:
           # musl: one program that runs on every Linux, whatever its age. The app needs the system's own graphics, so that one is built with gnu
           - {name: linux-x64, os: ubuntu-24.04, targets: x86_64-unknown-linux-musl}
           - {name: linux-arm64, os: ubuntu-24.04-arm, targets: aarch64-unknown-linux-musl}
-          - {name: macos, os: macos-15, targets: aarch64-apple-darwin x86_64-apple-darwin}
           - {name: windows-x64, os: windows-latest, targets: x86_64-pc-windows-msvc}
     runs-on: ${{ matrix.os }}
     timeout-minutes: 30
@@ -55,12 +55,6 @@ jobs:
       - name: Pack
         run: |
           case $NAME in
-          macos)
-            mkdir -p target/both
-            for p in $(python3 -c "import sys; sys.path.insert(0, 'scripts'); import package; print(*package.PROGRAMS)"); do
-              lipo -create -output target/both/$p target/{aarch64,x86_64}-apple-darwin/release/$p
-            done
-            python3 scripts/package.py "$NAME" target/both;;
           windows*) python scripts/package.py "$NAME" "target/$TARGETS/release";;
           *) python3 scripts/package.py "$NAME" "target/$TARGETS/release";;
           esac
@@ -71,8 +65,7 @@ jobs:
           if-no-files-found: error
 
   draft:
-    # GitHub sometimes has no Mac free. Then the draft comes without that download; the others have to be there.
-    if: ${{ !cancelled() && github.ref_type == 'tag' }}
+    if: github.ref_type == 'tag'
     needs: build
     runs-on: ubuntu-latest
     timeout-minutes: 10
@@ -92,6 +85,5 @@ jobs:
           GH_REPO: ${{ github.repository }}
         run: |
           cd dist
-          for name in linux-x64.tar.gz linux-arm64.tar.gz windows-x64.zip; do ls -- *-"$name"; done
           sha256sum -- * > SHA256SUMS.txt
           gh release create "$GITHUB_REF_NAME" --draft --verify-tag --notes-file ../.github/release-notes.md --title "Restitcher ${GITHUB_REF_NAME#v}" -- *

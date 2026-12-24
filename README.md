@@ -50,7 +50,7 @@ Build and test: `cargo test --workspace`. Every change is tested on Linux and Wi
 - **Windows:** "More info", then "Run anyway".
 - `SHA256SUMS.txt` on the release page shows whether a download arrived intact. If you'd rather not trust it, build it yourself.
 
-A new release: change the version in `Cargo.toml`, run `cargo check`, write `.github/release-notes.md`, commit, push the tag `vVERSION`. It becomes a draft to read over and publish.
+A new release: change the version in `Cargo.toml`, run `cargo check`, write `.github/release-notes.md`, commit, push the tag `vVERSION`. It becomes a draft; add the macOS download, built on a Mac, then read it over and publish.
 
 Licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you prefer. Contributions are under the same terms. Please don't
 copy code from projects with a stricter license, such as Ink/Stitch (GPL).
