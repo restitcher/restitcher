@@ -130,12 +130,38 @@ fn the_opened_file_is_never_replaced_and_closing_a_dialog_is_fine() {
     assert!(w.query_by_label("Choose a file").is_some());
 }
 
+fn plugins_are_there(w: &mut Window) {
+    while w.state().plugins.is_none() {
+        w.run_steps(1);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
 #[test]
 fn a_font_without_anywhere_to_go() {
-    let (mut w, _) = window(Some(sample("font")));
+    let (mut w, hands) = window(None);
+    until(&mut w, "Drop a design here");
+    plugins_are_there(&mut w);
+    w.state_mut().plugins.as_mut().unwrap().retain(|p| p.info.id == "inkstitch");
+    hands.lock().unwrap().0.push(sample("font/font.json"));
+    press(&mut w, "Choose a file");
     until(&mut w, "Nowhere to go");
     assert!(w.query_by_label("Find plugins").is_some());
     picture(&mut w, "5-font-alone");
+}
+
+#[test]
+fn a_font_gets_the_ending_for_fonts() {
+    let d = tempfile::tempdir().unwrap();
+    let (mut w, hands) = window(Some(sample("font")));
+    until(&mut w, "Take it to");
+    press(&mut w, "Bold Bobbin");
+    hands.lock().unwrap().0.push(d.path().join("blocks.bbf"));
+    press(&mut w, "Convert");
+    until(&mut w, "Ready for Bold Bobbin");
+    let asked = hands.lock().unwrap().1.last().unwrap().clone();
+    assert!(asked.starts_with("save ") && asked.ends_with(".bbf as bbf"), "{asked}");
+    assert!(std::fs::metadata(d.path().join("blocks.bbf")).unwrap().len() > 500);
 }
 
 /// A font from a program of its own: a plugin that always answers with our test font.
@@ -153,10 +179,7 @@ fn a_font_becomes_a_folder() {
     std::fs::write(&download, script).unwrap();
     let other = plugin::add(&download, &d.path().join("plugins")).unwrap();
     until(&mut w, "Drop a design here");
-    while w.state().plugins.is_none() {
-        w.run_steps(1);
-        std::thread::sleep(Duration::from_millis(5));
-    }
+    plugins_are_there(&mut w);
     w.state_mut().plugins.as_mut().unwrap().push(other);
 
     std::fs::write(d.path().join("Blocks.other"), "").unwrap();
