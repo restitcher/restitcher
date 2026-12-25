@@ -3,7 +3,7 @@ resolver = "2"
 members = ["crates/format", "crates/core", "crates/cli", "crates/app", "crates/common", "crates/sew", "plugins/inkstitch", "plugins/vemb", "plugins/zigzag"]
 
 [workspace.package]
-version = "0.1.1"
+version = "0.2.0"
 edition = "2021"
 license = "MIT OR Apache-2.0"
 
