@@ -13,6 +13,7 @@ rules count for you too, above all **what we can't accept**. This page has what 
 | `crates/app` | the window. It only asks the core; anything about files, formats or plugins belongs in `crates/core` |
 | `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb` | plugins like any other: separate programs, no shortcuts into the core |
 | `crates/common` | what the plugins share: reading SVG shapes and colors, geometry, the two sides of a satin |
+| `crates/sew` | from shapes and settings to needle points, for plugins whose program wants finished stitches in its files |
 | `examples/plugin-template` | the smallest complete plugin, in Python |
 | `tests/synthetic` | test files drawn for this project |
 
