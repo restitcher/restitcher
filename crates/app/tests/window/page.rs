@@ -88,7 +88,7 @@ fn a_page_gives_the_same_file_as_the_command() {
         press(&mut w, "Convert another");
         press(&mut w, "3 formats");
         picture(&mut w, &format!("{name}-4-formats"));
-        assert!(w.query_by_label("More formats in the download").is_some());
+        assert!(w.query_by_label("More formats for the app").is_some());
         assert!(w.query_by_label("Add a plugin").is_none() && w.query_by_label("Find plugins").is_none());
     }
 }

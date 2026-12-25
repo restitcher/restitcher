@@ -635,8 +635,8 @@ impl App {
             });
         }
         if self.web.is_some() {
-            if button(ui, row(page, 0.0, 56.0, page.width()), "More formats in the download", BUTTER, 18.0) {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(DOWNLOAD));
+            if button(ui, row(page, 0.0, 56.0, page.width()), "More formats for the app", BUTTER, 18.0) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(MORE_PLUGINS));
             }
             return None;
         }
