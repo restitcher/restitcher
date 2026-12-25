@@ -26,6 +26,9 @@ pub struct Info {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     pub extensions: Vec<String>,
+    /// Which of the extensions are for fonts, if designs and fonts are different files.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub font_extensions: Vec<String>,
     /// It can tell its own files from others with the same extension: `recognizes FILE` answers true or false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub recognizes: bool,

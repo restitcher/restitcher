@@ -69,6 +69,52 @@ pub fn read(root: &Value) -> Result<Document, String> {
     Ok(r.doc)
 }
 
+/// The settings of a new text. A letter only has the ones that are different.
+fn usual_text() -> Item {
+    let all = serde_json::json!({
+        "satinSpacing": 0.4, "satinSpacingMode": "auto", "satinAutoSpacingPct": 100, "satinMaxStitchLength": 7, "shortStitchInset": 0.15,
+        "satinUnderlayMode": "auto", "satinUnderlayBands": "standard", "pullCompensation": 0.2, "angle": 15, "rowSpacing": 0.25, "stitchLength": 4,
+        "staggers": 4, "fillUnderlay": true, "fillUnderlayStyle": "single", "fillUnderlayEdgeRun": true, "tatamiBackstitch": "standard",
+        "runStitchLength": 2.5, "runMinStitchLength": 0.8, "beanRepeats": 0, "runTolerance": 0.07,
+    });
+    all.as_object().cloned().unwrap_or_default()
+}
+
+/// Reads the letters of a font, one after the other.
+pub struct Letters(Reader);
+
+impl Letters {
+    pub fn new(doc: Document) -> Letters {
+        Letters(Reader { design: Design::default(), doc, ids: HashSet::new(), from: HashMap::new(), told: HashMap::new(), older: Map::new() })
+    }
+
+    /// `k`: millimetres in one unit of the font.
+    pub fn objects(&mut self, name: &str, parts: &[Value], k: f64) -> Result<Vec<Object>, String> {
+        let m = Matrix::scale(k, -k);
+        // The color is chosen with the text; the program starts with black.
+        let thread = Some(self.0.thread("#000000", Some("Black".into())));
+        let base = Object { id: name.into(), thread, ..Default::default() };
+        let mut all = vec![];
+        for p in parts {
+            let mut o = p.as_object().cloned().unwrap_or_default();
+            o.entry("shape").or_insert(Value::Null);
+            let mut set = usual_text();
+            set.extend(p["fillParams"].as_object().cloned().unwrap_or_default());
+            set.retain(|_, v| !v.is_null());
+            o.insert("fillParams".into(), set.into());
+            all.extend(self.0.shape(&o, m, &base)?);
+        }
+        for o in &mut all {
+            o.after = o.after.or(self.0.told.get(&o.id).copied());
+        }
+        Ok(all)
+    }
+
+    pub fn done(self) -> Document {
+        self.0.doc
+    }
+}
+
 fn text(o: &Item, key: &str) -> Option<String> {
     o.get(key)?.as_str().filter(|s| !s.is_empty()).map(Into::into)
 }

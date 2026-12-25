@@ -322,7 +322,8 @@ fn file_name(s: &str) -> String {
 /// The opened file's name with the new ending. Formats that always use one name for their file (`font.json`) keep that.
 fn target_name(o: &Opened, to: &Plugin) -> String {
     let fixed = to.info.extensions.iter().find(|e| !e.starts_with('.'));
-    let end = to.info.extensions.iter().find(|e| e.starts_with('.'));
+    let ends = || to.info.extensions.iter().filter(|e| e.starts_with('.'));
+    let end = ends().find(|e| to.info.font_extensions.contains(e) == o.doc.font.is_some()).or(ends().next());
     let (Some(end), None) = (end, fixed.filter(|_| o.doc.font.is_some())) else {
         return fixed.cloned().unwrap_or_default();
     };

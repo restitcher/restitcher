@@ -43,7 +43,7 @@ struct Writer<'a> {
 pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
     let objects: Vec<&Object> = doc.objects.iter().flatten().collect();
     let none = Object::default();
-    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: &none, kept: doc.ext.get("vemb"), own: doc.source.format == "vemb" };
+    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: &none, kept: doc.ext.get("vemb"), own: doc.source.format.starts_with("vemb") };
     // The program knows threads by their color only: two that look the same would become one.
     let mut colors: HashMap<&str, String> = HashMap::new();
     let mut used = HashSet::new();
@@ -145,6 +145,27 @@ pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
     let count = w.log.len();
     let root = json!({"formatVersion": "2.2.0", "appVersion": "1.5.0", "savedAt": "1970-01-01T00:00:00.000Z", "genesis": start, "log": w.log, "cursor": count});
     Ok((root, w.warnings))
+}
+
+/// One part of a letter: its shape and settings.
+pub fn part(o: &Object, own: bool, warnings: &mut Vec<Warning>) -> Result<Value, String> {
+    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: o, kept: None, own };
+    if o.kind == ObjectKind::Manual {
+        return Err(format!("{}: a letter can't be made of single stitches here", o.id));
+    }
+    let mut new = json!({});
+    w.build(&mut new)?;
+    if o.center.is_some() {
+        w.warn("width-stays", Severity::Changed, "a satin along a line keeps its width at every letter size");
+    }
+    // Where it is follows from the shape, and "nodeType" is only for editing.
+    new.as_object_mut().expect("it is one").remove("bounding_box");
+    let contours = new["shape"]["contours"].as_array_mut();
+    contours.into_iter().flatten().flat_map(|c| c["points"].as_array_mut().into_iter().flatten()).filter_map(Value::as_object_mut).for_each(|p| {
+        p.remove("nodeType");
+    });
+    warnings.append(&mut w.warnings);
+    Ok(new)
 }
 
 /// How much longer the longer side is than it would be without teeth.

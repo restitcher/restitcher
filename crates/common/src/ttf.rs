@@ -6,7 +6,7 @@ use crate::overlap::whole;
 use embroidery_intent::{Font, Glyph, ObjectKind, Point, Severity, Warning};
 use std::collections::{BTreeMap, HashMap};
 
-/// Units in the letter size, the usual number for outlines like these.
+/// The usual number of units for outlines like these.
 pub const UNITS: u16 = 2048;
 /// Capitals are about this share of the letter size in most fonts.
 pub const CAPITALS: f64 = 0.7;
@@ -16,6 +16,8 @@ const LARGEST: f64 = 32_000.0;
 
 pub struct Style<'a> {
     pub name: &'a str,
+    /// Units in the letter size: `UNITS`, or those of the font it was, so that its widths come out the same.
+    pub units: u16,
     /// The letter size the shapes are drawn at. A program that is asked for 20 mm letters makes this 20 mm.
     pub size_mm: f64,
     /// A font of single lines: every line goes there and back, as an outline has to be closed.
@@ -63,7 +65,7 @@ fn rings(g: &Glyph, lines: bool) -> Vec<Vec<Point>> {
 }
 
 pub fn write(font: &Font, style: &Style) -> Result<Written, String> {
-    let k = f64::from(UNITS) / style.size_mm;
+    let k = f64::from(style.units) / style.size_mm;
     if !(k.is_finite() && k > 0.0) {
         return Err(format!("a letter size of {} mm makes no sense", style.size_mm));
     }
@@ -163,17 +165,17 @@ fn file(font: &Font, style: &Style, letters: &[Letter], known: &HashMap<&str, u1
     let count = letters.len() as u16;
 
     let mut head = Out::default();
-    head.long(0x0001_0000).long(0x0001_0000).long(0).long(0x5F0F_3CF5).word(0b1011).word(UNITS);
+    head.long(0x0001_0000).long(0x0001_0000).long(0).long(0x5F0F_3CF5).word(0b1011).word(style.units);
     head.long(0).long(0).long(0).long(0); // made and changed: never, so the same font always gives the same file
     head.short(low[0]).short(low[1]).short(high[0]).short(high[1]).word(0).word(8).short(2).short(1).short(0);
     let mut hhea = Out::default();
     let widest = letters.iter().map(|l| l.advance).max().unwrap_or(0);
     hhea.long(0x0001_0000).short(up).short(down).short(0).word(widest).short(low[0]).short(0).short(high[0]).short(1);
-    (0..7).for_each(|_| drop(hhea.word(0)));
+    (0..7).for_each(|_| _ = hhea.word(0));
     hhea.word(count);
     let mut maxp = Out::default();
     maxp.long(0x0001_0000).word(count).word(most.0 as u16).word(most.1 as u16).word(0).word(0).word(2);
-    (0..8).for_each(|_| drop(maxp.word(0)));
+    (0..8).for_each(|_| _ = maxp.word(0));
     let mut post = Out::default();
     post.long(0x0003_0000).long(0).short(-150).short(100).long(0).long(0).long(0).long(0).long(0);
     let chars: BTreeMap<u32, u16> = {
@@ -263,16 +265,16 @@ fn cmap(chars: &BTreeMap<u32, u16>) -> Vec<u8> {
     old.word(4).word((16 + 8 * short.len()) as u16).word(0).word(2 * short.len() as u16);
     let power = short.len().ilog2() as u16;
     old.word(2 << power).word(power).word(2 * short.len() as u16 - (2 << power));
-    short.iter().for_each(|s| drop(old.word(s.1)));
+    short.iter().for_each(|s| _ = old.word(s.1));
     old.word(0);
-    short.iter().for_each(|s| drop(old.word(s.0)));
-    short.iter().for_each(|s| drop(old.word(s.2.wrapping_sub(s.0))));
-    short.iter().for_each(|_| drop(old.word(0)));
+    short.iter().for_each(|s| _ = old.word(s.0));
+    short.iter().for_each(|s| _ = old.word(s.2.wrapping_sub(s.0)));
+    short.iter().for_each(|_| _ = old.word(0));
     let mut out = Out::default();
     out.word(0).word(2).word(3).word(1).long(20).word(3).word(10).long(20 + old.0.len() as u32);
     out.0.extend(old.0);
     out.word(12).word(0).long(16 + 12 * runs.len() as u32).long(0).long(runs.len() as u32);
-    runs.iter().for_each(|r| drop(out.long(r.0).long(r.1).long(r.2.into())));
+    runs.iter().for_each(|r| _ = out.long(r.0).long(r.1).long(r.2.into()));
     out.0
 }
 
@@ -286,7 +288,7 @@ fn kern(pairs: &BTreeMap<(u16, u16), i16>) -> Vec<u8> {
     out.word(0).word(parts.len() as u16);
     for part in parts {
         out.word(0).word((14 + 6 * part.len()) as u16).word(1).search(part.len(), 6);
-        part.iter().for_each(|((l, r), v)| drop(out.word(*l).word(*r).short(**v)));
+        part.iter().for_each(|((l, r), v)| _ = out.word(*l).word(*r).short(**v));
     }
     out.0
 }
@@ -323,14 +325,14 @@ fn joined(letters: &[Letter], known: &HashMap<&str, u16>) -> Vec<u8> {
         }
         for (rest, n) in list.iter() {
             body.word(*n).word(rest.len() as u16 + 1);
-            rest.iter().for_each(|r| drop(body.word(*r)));
+            rest.iter().for_each(|r| _ = body.word(*r));
         }
     }
     table.word(1).word((start + body.0.len()) as u16).word(sets.len() as u16);
-    places.iter().for_each(|p| drop(table.word(*p as u16)));
+    places.iter().for_each(|p| _ = table.word(*p as u16));
     table.0.extend(body.0);
     table.word(1).word(sets.len() as u16);
-    sets.keys().for_each(|k| drop(table.word(*k)));
+    sets.keys().for_each(|k| _ = table.word(*k));
     out.0.extend(table.0);
     out.0
 }
@@ -367,7 +369,7 @@ fn os2(style: &Style, letters: &[Letter], chars: &BTreeMap<u32, u16>, up: i16, d
     let edge = |c: Option<(&u32, &u16)>| c.map_or(0, |c| (*c.0).min(0xFFFF) as u16);
     let mut out = Out::default();
     out.word(4).short(average as i16).word(400).word(5).word(style.embedding);
-    (0..10).for_each(|_| drop(out.short(0))); // sub- and superscript, strikeout
+    (0..10).for_each(|_| _ = out.short(0)); // sub- and superscript, strikeout
     out.short(0);
     out.0.extend([0; 10]);
     out.long(1).long(0).long(0).long(0);
@@ -437,7 +439,7 @@ mod tests {
         }
     }
     fn style(lines: bool) -> Style<'static> {
-        Style { name: "Test Font", size_mm: 10.0, lines, embedding: 4 }
+        Style { name: "Test Font", units: UNITS, size_mm: 10.0, lines, embedding: 4 }
     }
 
     /// The corners of a letter.

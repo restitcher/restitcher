@@ -3112,6 +3112,7 @@ dependencies = [
  "restitcher-core",
  "serde_json",
  "tempfile",
+ "ttf-parser",
 ]
 
 [[package]]
