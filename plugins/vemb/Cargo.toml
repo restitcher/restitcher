@@ -9,7 +9,6 @@ license.workspace = true
 embroidery-intent.workspace = true
 plugin-common.workspace = true
 serde_json.workspace = true
-miniz_oxide = "0.8"
 ttf-parser.workspace = true
 
 [dev-dependencies]

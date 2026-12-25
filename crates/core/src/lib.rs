@@ -142,6 +142,9 @@ pub fn count(doc: &Document) -> BTreeMap<ObjectKind, usize> {
 /// Writes into a new folder next to the target and moves the files at the end, so a failure leaves nothing behind.
 /// A format may need several files (a font and its drawings): all of them are moved. Returns the warnings.
 pub fn save(doc: &Document, writer: &Plugin, target: &Path, replace: bool) -> Result<Vec<Warning>, Error> {
+    if writer.is_built_in() {
+        return writer.write(doc, target); // there is no disk: it hands the files to the page
+    }
     let fail = |p: &Path, e: std::io::Error| Error::File(format!("{}: {e}", p.display()));
     let name = target.file_name().ok_or_else(|| Error::File("no file name".into()))?;
     let home = target.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."));

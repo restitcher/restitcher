@@ -1,12 +1,9 @@
 //! Bold Bobbin fonts, with a small font made for this project: capitals 14 mm high in a letter size of 20 mm.
 use embroidery_intent::*;
+use plugin_common::zip;
 use restitcher_core::{kit, plugin::Plugin};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
-
-#[allow(dead_code)]
-#[path = "../src/zip.rs"]
-mod zip;
 
 fn plugin() -> Plugin {
     Plugin::load(Path::new(env!("CARGO_BIN_EXE_restitcher-plugin-vemb"))).unwrap()

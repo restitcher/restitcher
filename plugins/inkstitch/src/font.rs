@@ -4,6 +4,7 @@
 //! advances and kerning are 1/96 inch, whatever unit the drawing uses; `size` is the capital height in mm;
 //! positive kerning moves letters closer; x = 0 is the left edge of the page.
 
+use plugin_common::files;
 use plugin_common::geometry::{parse, round, Matrix};
 use crate::read::Reader;
 use plugin_common::svg::{escape, open, page as units, transform, INKSCAPE, MM_PER_PX};
@@ -22,9 +23,9 @@ const DIRECTIONS: [&str; 4] = ["ltr", "rtl", "ttb", "btt"];
 fn load(file: &Path) -> Result<String, String> {
     let packed = file.with_file_name(format!("{}.xz", file.file_name().unwrap_or_default().to_string_lossy()));
     let is_packed = file.extension().is_some_and(|e| e == "xz");
-    let file = if !is_packed && !file.exists() && packed.exists() { &packed } else { file };
+    let file = if !is_packed && !files::exists(file) && files::exists(&packed) { &packed } else { file };
     let fail = |e: String| format!("{}: {e}", file.display());
-    let bytes = std::fs::read(file).map_err(|e| fail(e.to_string()))?;
+    let bytes = files::read(file).map_err(|e| fail(e.to_string()))?;
     let bytes = if file.extension().is_some_and(|e| e == "xz") {
         let mut out = vec![];
         lzma_rs::xz_decompress(&mut bytes.as_slice(), &mut out).map_err(|e| fail(format!("{e:?}")))?;
@@ -38,11 +39,10 @@ fn load(file: &Path) -> Result<String, String> {
 /// The drawings of one direction: `ltr.svg`, or every SVG in a folder `ltr`.
 fn drawings(folder: &Path, direction: &str) -> Vec<PathBuf> {
     let one = folder.join(format!("{direction}.svg"));
-    if one.exists() || folder.join(format!("{direction}.svg.xz")).exists() {
+    if files::exists(&one) || files::exists(&folder.join(format!("{direction}.svg.xz"))) {
         return vec![one];
     }
-    let list = std::fs::read_dir(folder.join(direction)).into_iter().flatten().flatten().map(|f| f.path());
-    let mut list: Vec<PathBuf> = list.filter(|p| p.to_string_lossy().trim_end_matches(".xz").ends_with(".svg")).collect();
+    let mut list: Vec<PathBuf> = files::list(&folder.join(direction)).into_iter().filter(|p| p.to_string_lossy().trim_end_matches(".xz").ends_with(".svg")).collect();
     list.sort();
     list
 }
@@ -322,11 +322,10 @@ pub fn write(doc: &Document, file: &Path) -> Result<Vec<Warning>, String> {
     ] {
         info.entry(k).or_insert(v);
     }
-    let save = |p: &Path, s: String| std::fs::write(p, s).map_err(|e| format!("{}: {e}", p.display()));
     for (name, layers) in &files {
-        save(&file.with_file_name(format!("{name}.svg")), sheet(layers, height))?;
+        plugin_common::save(&file.with_file_name(format!("{name}.svg")), sheet(layers, height))?;
     }
-    save(file, serde_json::to_string_pretty(&info).expect("always JSON"))?;
+    plugin_common::save(file, serde_json::to_string_pretty(&info).expect("always JSON"))?;
     Ok(warnings)
 }
 

@@ -1,4 +1,5 @@
-//! Plugins are separate programs. Built-in formats use this too; there is no second way in.
+//! Plugins are separate programs, also the ones that come along. Only where no program can be started, in a web page, a plugin is built in; it gets the
+//! same questions in the same words, so there is no second way in.
 
 use crate::Error;
 use embroidery_intent::{Document, Kind, ObjectKind, Warning};
@@ -40,9 +41,14 @@ pub struct Info {
     pub writes: BTreeMap<Kind, Vec<ObjectKind>>,
 }
 
+/// How a built-in plugin is asked: the words a program would get, and what it would get on its standard input.
+pub type Answer = fn(&[&str], &str) -> Result<String, String>;
+
 #[derive(Debug, Clone)]
 pub struct Plugin {
+    /// Empty if it is built in.
     pub program: PathBuf,
+    built_in: Option<Answer>,
     pub info: Info,
     pub timeout: Duration,
     pub key_file: Option<PathBuf>,
@@ -53,19 +59,24 @@ impl Plugin {
         let program = full_path(program).map_err(|e| Error::Plugin(format!("{}: {e}", program.display())))?;
         // The first start can take long: the system looks a new program over, and Python has to wake up.
         let out = run(&program, &["info".as_ref()], None, Duration::from_secs(30))?;
-        let info: Info = serde_json::from_slice(&out)
-            .map_err(|e| Error::Plugin(format!("{}: `info` is not understood: {e}", program.display())))?;
-        if info.contract != CONTRACT {
-            return Err(Error::Plugin(format!("{} speaks contract {}, this program speaks {CONTRACT}", info.id, info.contract)));
-        }
-        Ok(Plugin { program, info, timeout: Duration::from_secs(300), key_file: None })
+        Ok(Plugin { info: understand(&out, &program.display().to_string())?, program, built_in: None, timeout: Duration::from_secs(300), key_file: None })
+    }
+
+    pub fn built_in(answer: Answer) -> Result<Plugin, Error> {
+        let out = answer(&["info"], "").map_err(Error::Plugin)?;
+        let info = understand(out.as_bytes(), "a built-in plugin")?;
+        Ok(Plugin { program: PathBuf::new(), info, built_in: Some(answer), timeout: Duration::MAX, key_file: None })
+    }
+
+    pub fn is_built_in(&self) -> bool {
+        self.built_in.is_some()
     }
 
     pub fn read(&self, file: &Path) -> Result<Document, Error> {
         if self.info.reads.is_empty() {
             return Err(Error::Unsupported(format!("{} can only write", self.info.name)));
         }
-        let out = run(&self.program, &self.args("read", file), None, self.timeout)?;
+        let out = self.ask("read", file, None)?;
         let text = String::from_utf8(out).map_err(|_| Error::Plugin(format!("{}: output is not UTF-8", self.info.id)))?;
         let mut doc = embroidery_intent::parse(&text).map_err(|e| Error::BadDocument(self.info.id.clone(), e))?;
         doc.source.reader = Some(self.info.id.clone());
@@ -77,8 +88,8 @@ impl Plugin {
             return Err(Error::Unsupported(format!("{} is read-only", self.info.name)));
         }
         let json = serde_json::to_vec(doc).expect("a document is always JSON");
-        let out = run(&self.program, &self.args("write", file), Some(json), self.timeout)?;
-        if !file.exists() {
+        let out = self.ask("write", file, Some(json))?;
+        if !self.is_built_in() && !file.exists() {
             return Err(Error::Plugin(format!("{} reported success but wrote no file", self.info.id)));
         }
         serde_json::from_slice(&out).map_err(|e| Error::Plugin(format!("{}: warnings are not understood: {e}", self.info.id)))
@@ -89,8 +100,19 @@ impl Plugin {
         if !self.info.recognizes {
             return Ok(false);
         }
-        let out = run(&self.program, &self.args("recognizes", file), None, self.timeout)?;
+        let out = self.ask("recognizes", file, None)?;
         serde_json::from_slice(&out).map_err(|e| Error::Plugin(format!("{}: `recognizes` is not understood: {e}", self.info.id)))
+    }
+
+    fn ask(&self, verb: &str, file: &Path, input: Option<Vec<u8>>) -> Result<Vec<u8>, Error> {
+        let args = self.args(verb, file);
+        let Some(answer) = self.built_in else {
+            return run(&self.program, &args, input, self.timeout);
+        };
+        let args: Vec<_> = args.iter().map(|a| a.to_string_lossy()).collect();
+        let args: Vec<&str> = args.iter().map(AsRef::as_ref).collect();
+        let input = String::from_utf8(input.unwrap_or_default()).expect("JSON is UTF-8");
+        answer(&args, &input).map(String::into_bytes).map_err(|e| Error::Plugin(format!("{PREFIX}{}: {}", self.info.id, e.trim().chars().take(1000).collect::<String>())))
     }
 
     fn args<'a>(&'a self, verb: &'a str, file: &'a Path) -> Vec<&'a std::ffi::OsStr> {
@@ -101,6 +123,14 @@ impl Plugin {
         args.push(file.as_os_str());
         args
     }
+}
+
+fn understand(out: &[u8], who: &str) -> Result<Info, Error> {
+    let info: Info = serde_json::from_slice(out).map_err(|e| Error::Plugin(format!("{who}: `info` is not understood: {e}")))?;
+    if info.contract != CONTRACT {
+        return Err(Error::Plugin(format!("{} speaks contract {}, this program speaks {CONTRACT}", info.id, info.contract)));
+    }
+    Ok(info)
 }
 
 /// The user's own plugins. The folder may not exist yet.

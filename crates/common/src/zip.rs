@@ -49,7 +49,8 @@ pub fn entry(zip: &[u8], name: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-fn check(data: &[u8]) -> u32 {
+/// CRC-32.
+pub(crate) fn check(data: &[u8]) -> u32 {
     !data.iter().fold(!0, |sum, &b| (0..8).fold(sum ^ u32::from(b), |s, _| if s & 1 == 1 { s >> 1 ^ 0xEDB8_8320 } else { s >> 1 }))
 }
 
