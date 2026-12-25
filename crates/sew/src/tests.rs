@@ -249,3 +249,17 @@ fn settled_objects_sew_the_same() {
     assert!(a.parts.iter().zip(&b.parts).all(|(a, b)| a.needles == b.needles && a.underlay == b.underlay && a.needles.len() > 5));
     assert!(settled.walk().iter().all(|o| matches!(o.underlay, Some(Underlays::List(_)))));
 }
+
+#[test]
+fn a_wild_underlay_leaves_the_rest() {
+    for wild in [1e9, 1e300] {
+        let under = |kind| Some(Underlays::List(vec![Underlay { kind, inset_mm: Some(wild), ..Default::default() }]));
+        for o in [area("M 0,0 L 20,0 L 20,20 L 0,20 Z", &[], Stitch::default()), band("M 0,0 L 20,0", 4.0)] {
+            for kind in [UnderlayKind::Edge, UnderlayKind::Rows, UnderlayKind::Zigzag] {
+                let doc = design(vec![Object { underlay: under(kind), ..o.clone() }]);
+                let sewn = sew(&doc);
+                assert!(sewn.parts[0].needles.len() > 20 && sewn.parts[0].needles.iter().flat_map(|n| n.at).all(|v| (-5.0..25.0).contains(&v)), "{kind:?}");
+            }
+        }
+    }
+}
