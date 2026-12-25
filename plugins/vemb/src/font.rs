@@ -43,7 +43,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
     let mm = |units: f64| round(units * k);
     // What the font says itself, unless that is far from its H.
     let h = face.glyph_index('H').and_then(|h| face.glyph_bounding_box(h)).map(|b| b.y_max).filter(|h| *h > 0);
-    let near = |c: &i16| *c > 0 && h.is_none_or(|h| (f64::from(*c) / f64::from(h) - 1.0).abs() < 0.25);
+    let near = |c: &i16| *c > 0 && h.is_none_or(|h| (f64::from(*c) / f64::from(h) - 1.0).abs() < 0.5);
     let capitals = face.capital_height().filter(near).or(h);
     let height = mm(capitals.map_or(f64::from(face.units_per_em()) * ttf::CAPITALS, f64::from));
     let share = height / SIZE;
