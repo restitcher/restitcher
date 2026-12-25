@@ -1,0 +1,68 @@
+# The app as a web page. It is built and tested on every push, and goes online only with a version tag or by hand. As long as Pages is switched off
+# in the settings of the repository, a tag puts nothing online.
+name: Web page
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref_type != 'tag' }}
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      BINDGEN: 0.2.130
+      BINDGEN_SHA256: 9687f3bb551b9f66f37ed32a40d7913a00f7962db653054e56857bc306c3227f
+      BINARYEN: version_134.a
+      BINARYEN_SHA256: 1d36402f83ccef82f7d53ed5cc4a1f55b73b4e9e141e469397cdcdc33d46f6dd
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - run: rustup toolchain install stable --profile minimal --component clippy --target wasm32-unknown-unknown && rustup default stable
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      - name: The two tools that make a program into a page
+        run: |
+          mkdir tools
+          cd tools
+          curl -sSfLo bindgen.tar.gz "https://github.com/wasm-bindgen/wasm-bindgen/releases/download/$BINDGEN/wasm-bindgen-$BINDGEN-x86_64-unknown-linux-musl.tar.gz"
+          curl -sSfLo binaryen.tar.gz "https://github.com/WebAssembly/binaryen/releases/download/$BINARYEN/binaryen-$BINARYEN-x86_64-linux.tar.gz"
+          printf '%s  %s\n' "$BINDGEN_SHA256" bindgen.tar.gz "$BINARYEN_SHA256" binaryen.tar.gz | sha256sum --check
+          tar xzf bindgen.tar.gz
+          tar xzf binaryen.tar.gz
+          echo "$PWD/wasm-bindgen-$BINDGEN-x86_64-unknown-linux-musl" >> "$GITHUB_PATH"
+          echo "$PWD/binaryen-$BINARYEN/bin" >> "$GITHUB_PATH"
+      - run: cargo clippy -p restitcher-web --target wasm32-unknown-unknown --locked -- -D warnings
+      - run: python3 scripts/web.py
+      - name: It writes the same files as the command
+        run: |
+          cargo build --locked -p restitcher -p restitcher-plugin-inkstitch -p restitcher-plugin-zigzag -p restitcher-plugin-vemb
+          node --test web/test.js
+      - run: node --test reports/test.js
+      - uses: actions/upload-pages-artifact@184611a949513b20f61dfa428290541c8711cfdf # v5.0.1
+        with:
+          path: dist/web
+
+  publish:
+    needs: build
+    if: github.event_name == 'workflow_dispatch' || (github.ref_type == 'tag' && github.event.repository.has_pages)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.done.outputs.page_url }}
+    steps:
+      - uses: actions/deploy-pages@368f82528645a54fb793d4d04e342629a3f51346 # v5.0.1
+        id: done

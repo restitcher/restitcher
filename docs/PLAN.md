@@ -86,6 +86,8 @@ running stitch. If a font has satins and also lines, the lines become narrow sat
 ## Decisions
 
 - **Plugins are programs, not libraries.** Any language works, a crash can't take the converter down, and a plugin can have its own license.
+  A web page can't start programs, so there the three plugins of this project are built in; they get the same questions in the same words, and work in a
+  second copy of the page's program, so a crash still can't take the window down.
 - **A font is its own kind of document**: letters are small designs with an advance, plus kerning. Text can be set from any font we can read.
 - **A writer refuses rather than guesses.** If something doesn't fit, the conversion stops before writing, unless told otherwise.
 - **License:** MIT or Apache 2.0, so anyone can contribute and build on it.

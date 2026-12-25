@@ -5,10 +5,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
-[lib]
-crate-type = ["cdylib"]
-
-# On any other system there is nothing in here.
+# On any other system there is nothing in here. scripts/web.py asks for the kind of library a page needs; not every system could build that.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 restitcher-app = { path = "../app" }
 restitcher-core.workspace = true

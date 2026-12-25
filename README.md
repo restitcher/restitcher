@@ -41,6 +41,7 @@ Other formats are added as [plugins](docs/PLUGINS.md), some of them in repositor
 - `crates/core`: runs plugins and makes the report; knows no embroidery program
 - `crates/cli`: the `restitcher` command
 - `crates/app`: the window, on top of the same core
+- `crates/web`, `web`: the same window as a web page, with the three plugins built in. A design stays in the browser
 - `crates/common`: what the plugins share
 - `reports`: the inbox for problem reports
 - `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb`: the plugins in the download, separate programs like all others
@@ -54,6 +55,7 @@ Build and test: `cargo test --workspace`. Every change is tested on Linux and Wi
 - `SHA256SUMS.txt` on the release page shows whether a download arrived intact. If you'd rather not trust it, build it yourself.
 
 A new release: change the version in `Cargo.toml`, run `cargo check`, write `.github/release-notes.md`, commit, push the tag `vVERSION`. It becomes a draft; add the macOS download, built on a Mac, then read it over and publish.
+The same tag puts the web page online if GitHub Pages is switched on.
 
 Licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you prefer. Contributions are under the same terms. Please don't
 copy code from projects with a stricter license, such as Ink/Stitch (GPL).

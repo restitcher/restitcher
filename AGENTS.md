@@ -11,7 +11,8 @@ rules count for you too, above all **what we can't accept**. This page has what 
 | `crates/core` | runs plugins, makes the report. It must never mention an embroidery program |
 | `crates/cli` | the `restitcher` command |
 | `crates/app` | the window. It only asks the core; anything about files, formats or plugins belongs in `crates/core` |
-| `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb` | plugins like any other: separate programs, no shortcuts into the core |
+| `crates/web`, `web` | the window as a web page. `crates/web` hands the app its plugins, `web/page.js` does what only a browser can |
+| `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb` | plugins like any other: separate programs, no shortcuts into the core. Only the web page has them built in, and asks them in the same words |
 | `crates/common` | what the plugins share: reading SVG shapes and colors, geometry, the two sides of a satin |
 | `crates/sew` | from shapes and settings to needle points, for plugins whose program wants finished stitches in its files |
 | `examples/plugin-template` | the smallest complete plugin, in Python |
@@ -24,6 +25,9 @@ cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 cargo run --locked -q -p restitcher -- --plugin examples/plugin-template/restitcher-plugin-dots.py inspect examples/plugin-template/sample.dots
 ```
+
+The web page: `python3 scripts/web.py` builds it into `dist/web` (it says which tools it needs), `node --test web/test.js` compares what it writes with the command.
+A plugin reads and writes files through `plugin_common::files`, not `std::fs`: a page has no disk.
 
 If you change the window, look at it: `RESTITCHER_PICTURES=FOLDER cargo test --workspace` saves a picture of every screen (this needs a graphics driver; the
 tests themselves don't). Its style: soft shapes in pastel colors, no outlines, as few words as possible.

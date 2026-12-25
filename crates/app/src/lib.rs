@@ -558,9 +558,11 @@ impl App {
         drop.max.y -= 62.0;
         shape(ui, drop, 56.0, PEACH);
         let c = drop.center();
-        sewn_button(ui, drop.left_top() + vec2(74.0, 78.0), 25.0, LILAC, PEACH, 0.3);
-        sewn_button(ui, drop.right_bottom() - vec2(70.0, 84.0), 20.0, MINT, PEACH, 0.9);
-        sewn_button(ui, drop.right_top() + vec2(-96.0, 62.0), 13.0, BUTTER, PEACH, 0.6);
+        if drop.width() > 380.0 { // on a phone there is no room beside the spool
+            sewn_button(ui, drop.left_top() + vec2(74.0, 78.0), 25.0, LILAC, PEACH, 0.3);
+            sewn_button(ui, drop.right_bottom() - vec2(70.0, 84.0), 20.0, MINT, PEACH, 0.9);
+            sewn_button(ui, drop.right_top() + vec2(-96.0, 62.0), 13.0, BUTTER, PEACH, 0.6);
+        }
         spool(ui, c - vec2(14.0, 96.0), 138.0, 0.6);
         say(ui, words(drop, c.y + 22.0, 40.0), "Drop a design here", 30.0, true, INK);
         say(ui, words(drop, c.y + 56.0, 26.0), "and take it to another program", 17.0, false, SOFT_INK);

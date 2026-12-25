@@ -33,7 +33,7 @@ def main():
     have = run("wasm-bindgen", "--version", stdout=subprocess.PIPE).split()[-1]
     if have != want:
         sys.exit(f"wasm-bindgen is {have}, but Cargo.lock has {want}: cargo install --locked wasm-bindgen-cli --version {want}")
-    run("cargo", "build", "--locked", "-p", "restitcher-web", "--target", TARGET, "--profile", "web",
+    run("cargo", "rustc", "--locked", "-p", "restitcher-web", "--target", TARGET, "--profile", "web", "--crate-type", "cdylib",
         env={**os.environ, "CARGO_TARGET_WASM32_UNKNOWN_UNKNOWN_RUSTFLAGS": STACK})
     meta = json.loads(run("cargo", "metadata", "--locked", "--format-version", "1", "--filter-platform", TARGET, stdout=subprocess.PIPE))
 

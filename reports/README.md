@@ -1,6 +1,6 @@
 # Problem reports
 
-"Something look wrong?" in the app sends a report here: a small [Cloudflare Worker](https://developers.cloudflare.com/workers/) that takes it in and stores it.
+"Something look wrong?" in the app, or on its web page, sends a report here: a small [Cloudflare Worker](https://developers.cloudflare.com/workers/) that takes it in and stores it.
 
 ## What happens to a report
 
@@ -16,6 +16,8 @@ You'd rather write in public? [Open an issue](https://github.com/restitcher/rest
 ## Limits
 
 A design file of 5 MB, 3 reports a minute from one sender, and 200 a day from everyone together. That stays inside Cloudflare's free plan.
+
+A browser only lets a web page send something here if the inbox agrees. It agrees to one page, `PAGE` in `worker.js`.
 
 ## Run it yourself
 

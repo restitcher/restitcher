@@ -106,7 +106,7 @@ impl Report {
             "macos" => "macOS",
             "windows" => "Windows",
             "linux" => "Linux",
-            "unknown" => "the web", // a browser doesn't say more
+            "" => "the web", // a browser says nothing
             other => other,
         };
         let mut lines = vec![format!("Restitcher {} on {system} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH)];
