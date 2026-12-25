@@ -1,4 +1,5 @@
 use super::*;
+use embroidery_intent::{Rows, Underlay, UnderlayKind};
 use embroidery_intent::parse;
 
 fn design(objects: Vec<Object>) -> Document {
@@ -228,4 +229,23 @@ fn odd_shapes_do_no_harm() {
             assert!(p.needles.windows(2).all(|w| w[1].how != How::Sew || far(w[0].at, w[1].at) < LONGEST + 0.1), "round {round}: a stitch that is too long");
         }
     }
+}
+
+/// Settings written out are the ones that were used: sewn again, every stitch is in the same place.
+#[test]
+fn settled_objects_sew_the_same() {
+    let outline = Area { outline: "M 0,0 L 30,0 L 30,4 L 0,4 Z".into(), holes: vec![] };
+    let auto = || Some(Underlays::Auto("auto".into()));
+    let doc = design(vec![
+        Object { kind: ObjectKind::Satin, outline: Some(outline), underlay: auto(), ..Default::default() },
+        Object { underlay: auto(), ..area("M 0,10 L 20,10 L 20,30 L 0,30 Z", &[], Stitch::default()) },
+        band("M 0,40 L 20,40", 3.0),
+        line("M 0,50 L 20,50"),
+    ]);
+    let (settled, warnings) = settle(doc.clone());
+    assert_eq!(warnings.len(), 3);
+    let (a, b) = (sew(&doc), sew(&settled));
+    assert_eq!((a.warnings, b.warnings.len()), (warnings, 0));
+    assert!(a.parts.iter().zip(&b.parts).all(|(a, b)| a.needles == b.needles && a.underlay == b.underlay && a.needles.len() > 5));
+    assert!(settled.walk().iter().all(|o| matches!(o.underlay, Some(Underlays::List(_)))));
 }

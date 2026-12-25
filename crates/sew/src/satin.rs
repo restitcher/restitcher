@@ -3,10 +3,15 @@
 use crate::line::{far, first_line, follow, mix, resample};
 use crate::{sound, value, Thread, LONGEST, MOST};
 use embroidery_intent::{Object, Point, Stitch, Underlay, UnderlayKind};
+use crate::settle::{INSET, LINE};
 use plugin_common::geometry::{parse, Matrix};
 use plugin_common::pairs::paired;
 
 pub const SPACING: f64 = 0.4;
+/// Between the zigzags of an underlay, if nothing is said.
+pub const UNDER_SPACING: f64 = 3.0;
+/// How far stitches stop short of a crowded side, as a share of the width.
+pub const SHORT: f64 = 0.15;
 /// Lines across this far apart describe the shape.
 const FINE: f64 = 0.1;
 const MOST_LINES: usize = 40_000;
@@ -242,19 +247,18 @@ impl Top<'_> {
 }
 
 pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Option<Point>; 2], ends: [Option<Point>; 2], thread: &mut Thread) {
-    const HIDDEN: f64 = 2.5;
     let top = Top {
         set: s,
         spacing: value(&s.spacing_mm, SPACING, 0.05),
         split: value(&s.split_mm, LONGEST, 0.3).min(LONGEST),
-        inset: s.short_stitch_inset.unwrap_or(0.15).clamp(0.0, 0.45),
+        inset: s.short_stitch_inset.unwrap_or(SHORT).clamp(0.0, 0.45),
     };
     let (start, mut end) = (entry.map_or(0.0, |p| c.nearest(p)), exit.map_or(1.0, |p| c.nearest(p)));
     if c.ring {
         // Around to where it ends, and from there once around.
         let end = exit.map_or(start, |_| end);
         if (start - end).abs() > END {
-            thread.sew(&c.middle(start, end, HIDDEN));
+            thread.sew(&c.middle(start, end, LINE));
         }
         c.turn(end * c.full());
     } else {
@@ -265,11 +269,11 @@ pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
         }
         let start = entry.map_or(0.0, |p| c.nearest(p));
         if start > END {
-            thread.sew(&c.middle(start, 0.0, HIDDEN));
+            thread.sew(&c.middle(start, 0.0, LINE));
         }
     }
     for u in under.iter().filter(|u| u.kind == UnderlayKind::Center) {
-        let mut line = c.middle(0.0, 1.0, u.length_mm.unwrap_or(HIDDEN).max(0.3));
+        let mut line = c.middle(0.0, 1.0, u.length_mm.unwrap_or(LINE).max(0.3));
         let times = u.repeats.unwrap_or(2).clamp(1, 20);
         for _ in 0..times {
             thread.sew(&line);
@@ -283,8 +287,8 @@ pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
         }
     }
     for u in under.iter().filter(|u| u.kind == UnderlayKind::Edge) {
-        let inner = c.narrower(u.inset_mm.unwrap_or(0.4).max(0.0));
-        let step = u.length_mm.unwrap_or(HIDDEN).max(0.3);
+        let inner = c.narrower(u.inset_mm.unwrap_or(INSET).max(0.0));
+        let step = u.length_mm.unwrap_or(LINE).max(0.3);
         let side = |k: usize| follow(&inner.across.iter().map(|r| r[k]).collect::<Vec<_>>(), step);
         let mut back = side(1);
         if !c.ring {
@@ -294,9 +298,9 @@ pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
         thread.sew(&back);
     }
     for u in under.iter().filter(|u| u.kind == UnderlayKind::Zigzag) {
-        let mut inner = c.narrower(u.inset_mm.unwrap_or(0.4).max(0.0));
+        let mut inner = c.narrower(u.inset_mm.unwrap_or(INSET).max(0.0));
         let plain = Stitch::default();
-        let zigzag = Top { set: &plain, spacing: value(&u.spacing_mm, 3.0, 0.3), split: u.length_mm.unwrap_or(LONGEST).clamp(1.0, LONGEST), inset: 0.0 };
+        let zigzag = Top { set: &plain, spacing: value(&u.spacing_mm, UNDER_SPACING, 0.3), split: u.length_mm.unwrap_or(LONGEST).clamp(1.0, LONGEST), inset: 0.0 };
         // Most often there and back, so that it ends where it began.
         let times = u.repeats.unwrap_or(2).clamp(1, 20);
         for _ in 0..times {
@@ -309,7 +313,7 @@ pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
         }
     }
     if !c.ring && end < END {
-        thread.sew(&c.middle(0.0, 1.0, HIDDEN));
+        thread.sew(&c.middle(0.0, 1.0, LINE));
         c.reverse();
         end = 1.0;
     }
@@ -324,7 +328,7 @@ pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
     }
     // It ends on the way: up to there, under the rest to the other end, and back.
     top.sew(&c, [first, (end * full).max(first + 0.1)], [thread.at().or(ends[0]), None], thread);
-    thread.sew(&c.middle(end, 1.0, HIDDEN));
+    thread.sew(&c.middle(end, 1.0, LINE));
     c.reverse();
     top.sew(&c, [first, ((1.0 - end) * full).max(first + 0.1)], [thread.at(), ends[1]], thread);
 }

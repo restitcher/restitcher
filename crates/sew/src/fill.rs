@@ -5,17 +5,18 @@
 
 use crate::line::{far, resample};
 use crate::{rings, sound, value, Thread, LONGEST, LOOSE, MOST};
+use crate::settle::{INSET, LINE};
 use embroidery_intent::{Area, Point, Stitch, Underlay, UnderlayKind};
 use plugin_common::overlap::{grown, Shapes};
 use std::cmp::Reverse;
 use std::collections::BinaryHeap;
 
 pub const SPACING: f64 = 0.25;
-const LENGTH: f64 = 4.0;
+pub const LENGTH: f64 = 4.0;
 /// Between the rows of an underlay, if nothing is said.
-const UNDER_SPACING: f64 = 2.0;
-/// Stitches of the ways that are covered later.
-const HIDDEN: f64 = 2.5;
+pub const UNDER_SPACING: f64 = 2.0;
+/// Rows until the needle points line up again.
+pub const STAGGER: u32 = 4;
 /// No needle point closer to the end of a row than this.
 const NEAR_END: f64 = 0.6;
 const MOST_ROWS: f64 = 50_000.0;
@@ -225,7 +226,7 @@ impl Rows {
         }
         self.within(here, to, &mut out);
         out.dedup_by(|a, b| far(*a, *b) < 1e-6);
-        let points = out.windows(2).flat_map(|w| resample(w, HIDDEN).split_off(1));
+        let points = out.windows(2).flat_map(|w| resample(w, LINE).split_off(1));
         Some(points.map(|p| turned(p, (-self.angle.0, self.angle.1))).collect())
     }
 
@@ -434,7 +435,7 @@ pub fn fill(areas: &[Area], s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
     let angle = s.angle_deg.filter(|a| a.is_finite()).unwrap_or(0.0);
     let look = Look {
         length: value(&s.length_mm, LENGTH, 0.5).min(LONGEST),
-        stagger: s.stagger.unwrap_or(4).clamp(1, 100) as usize,
+        stagger: s.stagger.unwrap_or(STAGGER).clamp(1, 100) as usize,
         pull: s.pull_mm.unwrap_or_default(),
         percent: s.pull_percent.unwrap_or_default(),
     };
@@ -466,13 +467,13 @@ fn one(shape: &Shapes, angle: f64, s: &Stitch, look: &Look, under: &[Underlay], 
         thread.go(p);
     }
     for u in under.iter().filter(|u| u.kind == UnderlayKind::Edge) {
-        let inner = grown(shape, -u.inset_mm.unwrap_or(0.4).max(0.01));
+        let inner = grown(shape, -u.inset_mm.unwrap_or(INSET).max(0.01));
         for ring in inner.iter().flatten().filter(|r| r.len() > 2) {
             let near = thread.at().unwrap_or(ring[0]);
             let k = (0..ring.len()).min_by(|a, b| far(ring[*a], near).total_cmp(&far(ring[*b], near))).unwrap_or(0);
             let line: Vec<Point> = ring[k..].iter().chain(&ring[..=k]).copied().collect();
             around(&rows, line[0], thread);
-            thread.sew(&crate::line::follow(&line, u.length_mm.unwrap_or(HIDDEN).max(0.3)));
+            thread.sew(&crate::line::follow(&line, u.length_mm.unwrap_or(LINE).max(0.3)));
         }
     }
     for u in under.iter().filter(|u| u.kind == UnderlayKind::Rows) {

@@ -12,10 +12,12 @@
 mod fill;
 mod line;
 mod satin;
+mod settle;
 
-use embroidery_intent::{After, Area, Document, Object, ObjectKind, Point, Rows, Severity, Size, Stitch, Underlay, UnderlayKind, Underlays, Warning};
+use embroidery_intent::{After, Area, Document, Object, ObjectKind, Point, Severity, Size, Stitch, Underlays, Warning};
+pub use settle::settle;
+
 use line::{far, first_line, follow, resample};
-use plugin_common::column::column;
 use plugin_common::geometry::inside;
 use plugin_common::overlap::{ground, Shapes};
 
@@ -230,9 +232,13 @@ fn sound(points: &[Point]) -> bool {
 
 /// false: there is nothing that can be sewn.
 fn object(o: &Object, [from, next]: [Option<Point>; 2], thread: &mut Thread, warnings: &mut Vec<Warning>) -> bool {
+    let o = &*settle::one(o, warnings);
     let plain = Stitch::default();
     let s = o.stitch.as_ref().unwrap_or(&plain);
-    let mut warn = |code: &str, severity, text: &str| warnings.push(Warning::new(code, severity, Some(&o.id), text));
+    let under = match &o.underlay {
+        Some(Underlays::List(l)) => l.as_slice(),
+        _ => &[],
+    };
     match o.kind {
         ObjectKind::Manual => {
             thread.sew(&o.points);
@@ -244,57 +250,17 @@ fn object(o: &Object, [from, next]: [Option<Point>; 2], thread: &mut Thread, war
             true
         }
         ObjectKind::Satin => {
-            let mut sides = None;
-            if let Some(area) = &o.outline {
-                sides = column(area, &o.rungs).map(|(rails, rungs)| Object { rails: Some(rails), rungs, outline: None, ..o.clone() });
-                if sides.is_none() {
-                    warn("satin-became-fill", Severity::Changed, "a satin without rails became a fill");
-                    let across = o.rungs.first().map_or(0.0, |[a, b]| -(b[1] - a[1]).atan2(b[0] - a[0]).to_degrees());
-                    // A zigzag crosses twice before it is back on the same side, a fill counts every row.
-                    let spacing_mm = Some(Size::Fixed(value(&s.spacing_mm, satin::SPACING, 0.1) / 2.0));
-                    let s = Stitch { spacing_mm, angle_deg: s.angle_deg.or(Some(across)), ..s.clone() };
-                    let under = underlay(o, UnderlayKind::Rows, &mut warn);
-                    return fill::fill(std::slice::from_ref(area), &s, &under, [o.entry, o.exit], from, thread);
-                }
-                warn("sides-worked-out", Severity::Changed, "the file only has the outline of this satin; its two sides were worked out from that");
-            }
-            let o = sides.as_ref().unwrap_or(o);
             let Some(column) = satin::Column::of(o) else { return false };
-            let under = underlay(o, UnderlayKind::Center, &mut warn);
-            if under.iter().any(|u| u.kind == UnderlayKind::Rows) {
-                warn("underlay-left-out", Severity::Lost, "a satin has no underlay in rows");
-            }
-            satin::satin(column, s, &under, [o.entry, o.exit], [from.or(o.entry), o.exit.or(next)], thread);
+            satin::satin(column, s, under, [o.entry, o.exit], [from.or(o.entry), o.exit.or(next)], thread);
             true
         }
-        ObjectKind::Fill => {
-            if s.rows.is_some_and(|r| r != Rows::Straight) {
-                warn("rows-became-straight", Severity::Changed, "rows that aren't straight became straight ones in the stitches");
-            }
-            let under = underlay(o, UnderlayKind::Rows, &mut warn);
-            if under.iter().any(|u| matches!(u.kind, UnderlayKind::Center | UnderlayKind::Zigzag)) {
-                warn("underlay-left-out", Severity::Lost, "a fill only has underlay in rows or along its edge");
-            }
-            fill::fill(&o.areas, s, &under, [o.entry, o.exit], from, thread)
-        }
+        ObjectKind::Fill => fill::fill(&o.areas, s, under, [o.entry, o.exit], from, thread),
         ObjectKind::Lettering | ObjectKind::Motif => false, // without the shapes that belong to it
     }
 }
 
-fn underlay(o: &Object, plain: UnderlayKind, warn: &mut impl FnMut(&str, Severity, &str)) -> Vec<Underlay> {
-    match &o.underlay {
-        Some(Underlays::List(l)) => l.clone(),
-        Some(Underlays::Auto(_)) => {
-            let what = if plain == UnderlayKind::Center { "a center line" } else { "one layer of rows" };
-            warn("auto-became-fixed", Severity::Changed, &format!("automatic underlay became {what}"));
-            vec![Underlay { kind: plain, ..Default::default() }]
-        }
-        None => vec![],
-    }
-}
-
 fn run(line: &[Point], s: &Stitch, thread: &mut Thread) {
-    let mut points = follow(line, value(&s.length_mm, 2.5, 0.1));
+    let mut points = follow(line, value(&s.length_mm, settle::LINE, 0.1));
     let bean = s.bean.unwrap_or(0).min(20) as usize;
     if bean > 0 {
         // Every stitch there, back and there again.
