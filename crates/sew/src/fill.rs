@@ -69,7 +69,7 @@ impl Rows {
             .collect();
         let (low, high) = edges.iter().fold((f64::MAX, f64::MIN), |(l, h), e| (l.min(e[0][1]), h.max(e[0][1])));
         let tall = high - low;
-        if !(tall > 0.0) || tall / spacing.min(spacing_end.unwrap_or(spacing)) > MOST_ROWS {
+        if tall.is_nan() || tall <= 0.0 || tall / spacing.min(spacing_end.unwrap_or(spacing)) > MOST_ROWS {
             return None;
         }
         let mut heights = vec![];
@@ -341,7 +341,14 @@ impl Look {
         let first = ((from + near - shift) / self.length).ceil();
         let count = (((to - near - shift) / self.length).floor() - first + 1.0).clamp(0.0, 1e5) as usize;
         let inner = (0..count).map(|k| shift + (first + k as f64) * self.length);
-        std::iter::once(from).chain(inner).chain([to]).collect()
+        let mut all: Vec<f64> = std::iter::once(from).chain(inner).chain([to]).collect();
+        // The first or the last stitch can be too long now.
+        for k in [all.len() - 1, 1] {
+            if all[k] - all[k - 1] > self.length + 1e-6 {
+                all.insert(k, (all[k] + all[k - 1]) / 2.0);
+            }
+        }
+        all
     }
 }
 

@@ -208,10 +208,12 @@ impl Top<'_> {
         };
         let mut last: [Option<(Point, bool)>; 2] = [None; 2];
         let mut before: Option<(Point, usize)> = None;
+        let count = points.len();
         for (i, (side, way)) in points.into_iter().enumerate() {
             let line = self.pulled(c.at(way));
             let mut p = line[side];
-            let short = self.inset > 0.0 && last[side].is_some_and(|(q, short)| !short && far(p, q) < CROWDED);
+            // At the ends two of them are close together in any case.
+            let short = self.inset > 0.0 && i > 2 && i + 3 < count && last[side].is_some_and(|(q, short)| !short && far(p, q) < CROWDED);
             last[side] = Some((p, short));
             if short {
                 p = mix(p, line[1 - side], self.inset);
@@ -256,9 +258,10 @@ pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
         }
         c.turn(end * c.full());
     } else {
-        if end < END {
+        // From the other end, if it stops there, or if that saves a long way under it.
+        if end < END || end < 1.0 - END && start > 0.5 {
             c.reverse();
-            end = 1.0;
+            end = 1.0 - end;
         }
         let start = entry.map_or(0.0, |p| c.nearest(p));
         if start > END {

@@ -163,7 +163,7 @@ impl Thread {
     }
 }
 
-/// Without points on top of each other.
+/// Without points on top of each other, and without stitches no machine can do.
 fn tidy(thread: Thread, shortest: f64) -> (Vec<Needle>, usize) {
     let mut out: Vec<Needle> = vec![];
     let mut underlay = 0;
@@ -171,7 +171,12 @@ fn tidy(thread: Thread, shortest: f64) -> (Vec<Needle>, usize) {
         if i == thread.underlay {
             underlay = out.len();
         }
-        if n.how != How::Sew || out.last().is_none_or(|l| far(l.at, n.at) > shortest) {
+        let from = out.last().map(|l| l.at);
+        if n.how != How::Sew || from.is_none_or(|p| far(p, n.at) > shortest) {
+            if let Some(p) = from.filter(|p| n.how == How::Sew && far(*p, n.at) > LONGEST) {
+                let way = resample(&[p, n.at], LONGEST);
+                out.extend(way[1..way.len() - 1].iter().map(|at| Needle { at: *at, how: How::Sew }));
+            }
             out.push(n);
         }
     }
