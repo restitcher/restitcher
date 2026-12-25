@@ -13,6 +13,7 @@ plugin-common = { path = "crates/common" }
 restitcher-core = { path = "crates/core" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
 
 [profile.release]
 strip = true

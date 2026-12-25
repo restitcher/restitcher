@@ -56,6 +56,13 @@ pub fn ground(o: &Object) -> Shapes {
     shapes.chain(stripes).chain(threads).collect()
 }
 
+/// Everything these objects cover together, as closed lines: edges run one way, holes the other.
+pub fn whole(objects: &[Object]) -> Vec<Vec<Point>> {
+    let all: Vec<Vec<Point>> = objects.iter().flat_map(ground).flatten().collect();
+    let one: Shapes = all.simplify_shape(FillRule::NonZero);
+    one.iter().flatten().map(|r| thin(r)).filter(|r| r.len() > 2).collect()
+}
+
 fn frame(s: &Shapes) -> Option<[Point; 2]> {
     let all = || s.iter().flatten().flatten();
     all().next()?;

@@ -5,6 +5,7 @@ pub mod geometry;
 pub mod overlap;
 pub mod pairs;
 pub mod svg;
+pub mod ttf;
 
 use embroidery_intent::{Document, Warning};
 use std::io::Read as _;
