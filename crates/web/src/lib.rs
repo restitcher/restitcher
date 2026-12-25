@@ -52,6 +52,7 @@ fn plugins() -> Vec<Plugin> {
 /// What `page.js` tells the window.
 #[wasm_bindgen]
 pub struct Window {
+    runner: eframe::WebRunner,
     door: Door,
     files: RefCell<Vec<File>>,
 }
@@ -67,6 +68,10 @@ impl Window {
     }
     pub fn done(&self, answer: Option<Vec<u8>>) {
         self.door.done(answer);
+    }
+    /// The browser took the picture away, so there is nothing left to draw on. `start` makes a new window.
+    pub fn close(self) {
+        self.runner.destroy();
     }
     /// Without a status if the inbox didn't answer.
     pub fn sent(&self, status: Option<u16>, text: String) {
@@ -85,9 +90,10 @@ pub async fn start(canvas: HtmlCanvasElement, page: Page) -> Result<Window, JsVa
         };
         Ok(Box::new(App::in_page(&cc.egui_ctx, plugins(), page)) as Box<dyn eframe::App>)
     };
-    eframe::WebRunner::new().start(canvas, eframe::WebOptions::default(), Box::new(make)).await?;
+    let runner = eframe::WebRunner::new();
+    runner.start(canvas, eframe::WebOptions::default(), Box::new(make)).await?;
     let door = door.get().cloned().ok_or("the window didn't start")?;
-    Ok(Window { door, files: RefCell::default() })
+    Ok(Window { runner, door, files: RefCell::default() })
 }
 
 /// The second copy, in a worker, does what the first one asks for.
