@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Restitcher</title>
+<meta name="description" content="Move embroidery designs and fonts between programs, still editable. Runs in your browser; nothing is uploaded.">
+<meta name="theme-color" content="#FFF8EF">
+<!-- The browser itself makes sure of it: nothing is loaded from elsewhere, and the inbox for problem reports is the only other address. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' 'wasm-unsafe-eval'; style-src 'unsafe-inline'; img-src 'self'; connect-src 'self' https://reports.restitcher.workers.dev; worker-src 'self'; base-uri 'none'; form-action 'none'">
+<link rel="icon" href="app/icon.png">
+<style>
+  * { box-sizing: border-box }
+  html { background: #FFF8EF; color: #4A3A55; font: 16px/1.45 Fredoka, ui-rounded, system-ui, sans-serif }
+  body { margin: 0; min-height: 100vh; min-height: 100dvh; display: flex; flex-direction: column; align-items: center }
+  header, footer { width: min(724px, 100%); padding: 0 22px }
+  header { padding-top: 18px; display: flex; flex-wrap: wrap; gap: 2px 16px; align-items: baseline }
+  h1 { margin: 0; font-size: 27px; font-weight: 600; line-height: 1.2 }
+  p { margin: 0 }
+  header p { flex: 1 1 260px; color: #6F5F7B }
+  @media (max-width: 560px) { header { justify-content: space-between } header p { order: 1; flex-basis: 100% } }
+  a { color: inherit; text-underline-offset: 3px }
+  a.get { background: #FFE9AE; border-radius: 20px; padding: 7px 18px; text-decoration: none; font-weight: 600 }
+  a.get:hover, a:focus-visible { background: #FFD98A; outline: none; border-radius: 20px }
+  main { position: relative; width: min(724px, 100%); flex: 1 1 auto; height: 540px; min-height: 540px; display: flex }
+  canvas { position: absolute; inset: 0; width: 100%; height: 100%; touch-action: none }
+  #wait { position: absolute; inset: 22px; border-radius: 56px; background: #FFDFCE; display: grid; place-content: center; justify-items: center; gap: 22px; text-align: center; padding: 24px; font-size: 20px; font-weight: 600 }
+  #wait[hidden] { display: none }
+  #ring { width: 110px; height: 110px; border-radius: 50%; border: 9px dashed #F6876F; animation: turn 7s linear infinite }
+  .stopped #ring { display: none }
+  @keyframes turn { to { transform: rotate(1turn) } }
+  footer { padding-bottom: 18px; font-size: 14px; color: #6F5F7B }
+  footer p + p { margin-top: 6px }
+  footer .safe { font-size: 16px; color: #4A3A55 }
+</style>
+<header>
+  <h1>Restitcher</h1>
+  <p>Move an embroidery design or font to another program, still editable.</p>
+  <a class="get" href="https://github.com/restitcher/restitcher/releases/latest">Get the app</a>
+</header>
+<main>
+  <canvas id="window" aria-label="Restitcher: choose a design, choose a program, download the result"></canvas>
+  <div id="wait" role="status"><div id="ring"></div><span id="says">Threading the needle</span></div>
+</main>
+<footer>
+  <p class="safe">Your design stays on your computer. Nothing is uploaded unless you send a problem report.</p>
+  <p>Works with Ink/Stitch, ZigZag and Bold Bobbin; the app can learn <a href="https://github.com/topics/restitcher-plugin">more formats</a>. <a href="https://github.com/restitcher/restitcher">How it works</a></p>
+  <p>No affiliation: an independent project, not connected with or endorsed by the makers of these programs.</p>
+</footer>
+<script type="module" src="app/page.js"></script>
+<script nomodule src="app/old.js"></script>
+<noscript>This page needs JavaScript. The app you can download doesn't.</noscript>
+</html>
