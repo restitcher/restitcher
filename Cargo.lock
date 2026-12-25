@@ -835,6 +835,7 @@ dependencies = [
  "egui-winit",
  "egui_glow",
  "egui_system_font_provider",
+ "glow",
  "glutin",
  "glutin-winit",
  "image",
@@ -2777,9 +2778,11 @@ version = "0.1.1"
 dependencies = [
  "embroidery-intent",
  "i_overlay",
+ "miniz_oxide 0.8.9",
  "roxmltree",
  "serde_json",
  "svgtypes",
+ "tempfile",
  "ttf-parser",
 ]
 
@@ -3079,10 +3082,15 @@ dependencies = [
  "embroidery-intent",
  "plugin-common",
  "restitcher-core",
+ "restitcher-plugin-inkstitch",
+ "restitcher-plugin-vemb",
+ "restitcher-plugin-zigzag",
  "rfd",
+ "serde",
  "serde_json",
  "tempfile",
  "ureq",
+ "web-time",
  "winresource",
 ]
 
@@ -3115,7 +3123,6 @@ name = "restitcher-plugin-vemb"
 version = "0.1.1"
 dependencies = [
  "embroidery-intent",
- "miniz_oxide 0.8.9",
  "plugin-common",
  "restitcher-core",
  "serde_json",
@@ -3133,6 +3140,20 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "restitcher-web"
+version = "0.1.1"
+dependencies = [
+ "eframe",
+ "restitcher-app",
+ "restitcher-core",
+ "restitcher-plugin-inkstitch",
+ "restitcher-plugin-vemb",
+ "restitcher-plugin-zigzag",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
 ]
 
 [[package]]

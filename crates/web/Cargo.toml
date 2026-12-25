@@ -1,0 +1,21 @@
+[package]
+name = "restitcher-web"
+description = "The app as a web page"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+# On any other system there is nothing in here.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+restitcher-app = { path = "../app" }
+restitcher-core.workspace = true
+restitcher-plugin-inkstitch = { path = "../../plugins/inkstitch" }
+restitcher-plugin-vemb = { path = "../../plugins/vemb" }
+restitcher-plugin-zigzag = { path = "../../plugins/zigzag" }
+eframe = { version = "0.38.1", default-features = false, features = ["glow"] }
+# Talks to `web/page.js`. scripts/web.py takes the tool with the same name in exactly the version Cargo.lock has.
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"

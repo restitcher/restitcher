@@ -4,8 +4,9 @@ use crate::look::*;
 use crate::report::{self, Answers, Case, Report};
 use crate::{row, words, Step};
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Ui};
+use plugin_common::files;
 use restitcher_core::plugin::Plugin;
-use std::time::Instant;
+use web_time::Instant;
 
 pub const ASK: &str = "Something look wrong?";
 
@@ -86,7 +87,7 @@ impl Form {
                 }
             }
             if let Some(f) = self.case.design() {
-                let large = std::fs::metadata(f).is_ok_and(|m| m.len() > report::MAX_FILE);
+                let large = files::size(f).is_some_and(|size| size > report::MAX_FILE);
                 let more = "Only used to fix this problem, deleted after 90 days.";
                 if large {
                     a.with_file = false;

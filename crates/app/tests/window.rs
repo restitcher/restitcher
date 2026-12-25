@@ -1,12 +1,13 @@
 //! Presses the real buttons, with the real plugins. Set RESTITCHER_PICTURES to a folder to get a picture of every screen.
 
+#[path = "window/page.rs"]
+mod page;
 #[path = "window/report.rs"]
 mod report;
 
 use eframe::egui::{vec2, Event, Key, Theme};
 use egui_kittest::{kittest::{NodeT, Queryable}, Harness};
 use restitcher_app::{App, Ask};
-#[cfg(unix)]
 use restitcher_core::plugin::{self, Plugin};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};

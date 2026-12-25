@@ -33,10 +33,12 @@ pub fn deeper(c: Color32, t: f32) -> Color32 {
     mix(c, Color32::from_rgb(strong(c.r()), strong(c.g()), strong(c.b())), t)
 }
 
+pub static FONT: &[u8] = include_bytes!("../assets/Fredoka.ttf");
+
 pub fn set_up(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::empty();
     for (name, family, weight) in [("Fredoka", FontFamily::Proportional, 420.0), ("Fredoka bold", bold(), 600.0)] {
-        let mut data = FontData::from_static(include_bytes!("../assets/Fredoka.ttf"));
+        let mut data = FontData::from_static(FONT);
         data.tweak.coords = VariationCoords::new([(b"wght", weight), (b"wdth", 100.0)]);
         fonts.font_data.insert(name.into(), data.into());
         fonts.families.insert(family, vec![name.into()]);

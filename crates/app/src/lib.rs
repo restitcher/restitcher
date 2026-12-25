@@ -4,10 +4,12 @@ mod drawing;
 mod form;
 mod look;
 mod report;
+pub mod web;
 
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Ui};
 use embroidery_intent::{Document, Severity, Warning};
 use form::{Form, ASK};
+pub use look::FONT;
 use look::*;
 use report::Case;
 use restitcher_core::plugin::{self, Plugin};
@@ -15,10 +17,14 @@ use restitcher_core::{choose, deliver, fit, Allow, Error};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
-use std::time::Instant;
+use web::{Door, File, Job, Page, Web};
+use web_time::Instant;
 
 /// Repositories that say they are a plugin. Nobody has to keep a list, and this project doesn't vouch for what is on it.
 const MORE_PLUGINS: &str = "https://github.com/topics/restitcher-plugin";
+const DOWNLOAD: &str = "https://github.com/restitcher/restitcher/releases/latest";
+/// When the program itself broke.
+const MISTAKE: (&str, &str) = ("Something went wrong", "Restitcher made a mistake with this file. Please report it.");
 
 /// A question only the system's own windows can answer.
 pub enum Ask {
@@ -29,6 +35,7 @@ pub enum Ask {
 }
 pub type Answer = Box<dyn Fn(Ask, &eframe::Frame) -> Option<PathBuf>>;
 
+#[cfg(not(target_arch = "wasm32"))]
 pub fn ask_the_system(what: Ask, frame: &eframe::Frame) -> Option<PathBuf> {
     let window = rfd::FileDialog::new().set_parent(frame);
     match what {
@@ -69,6 +76,9 @@ enum News {
     Plugins(Vec<Plugin>, Vec<Error>, Option<String>),
     Step(Step),
     Sent(Result<String, String>),
+    /// From a web page.
+    Files(Vec<File>),
+    Done(Option<Vec<u8>>),
 }
 
 pub struct App {
@@ -85,12 +95,32 @@ pub struct App {
     folder: Option<PathBuf>,
     news: (Sender<News>, Receiver<News>),
     ctx: egui::Context,
+    /// Set if this is a web page. Then there are no other windows, no plugins to add and nothing to wait for.
+    web: Option<Web>,
 }
 
 impl App {
     pub fn new(ctx: &egui::Context, ask: Answer, folder: Option<PathBuf>, file: Option<PathBuf>) -> App {
+        let mut app = App::empty(ctx, ask, folder);
+        app.look_for_plugins();
+        if let Some(file) = file {
+            app.step = app.opening(file);
+        }
+        app
+    }
+
+    /// The same in a web page, with the plugins that are built in.
+    pub fn in_page<P: Page + 'static>(ctx: &egui::Context, plugins: Vec<Plugin>, page: impl FnOnce(Door) -> P) -> App {
+        let mut app = App::empty(ctx, Box::new(|_, _| None), None);
+        let page = Box::new(page(Door { tell: app.news.0.clone(), ctx: ctx.clone() }));
+        app.plugins = Some(plugins);
+        app.web = Some(Web { page, input: vec![], output: vec![] });
+        app
+    }
+
+    fn empty(ctx: &egui::Context, ask: Answer, folder: Option<PathBuf>) -> App {
         look::set_up(ctx);
-        let mut app = App {
+        App {
             plugins: None,
             broken: vec![],
             step: Step::Start,
@@ -100,19 +130,15 @@ impl App {
             folder,
             news: channel(),
             ctx: ctx.clone(),
-        };
-        app.look_for_plugins();
-        if let Some(file) = file {
-            app.step = app.opening(file);
+            web: None,
         }
-        app
     }
 
     fn work(&self, job: impl FnOnce() -> News + Send + 'static) {
         let (tell, ctx) = (self.news.0.clone(), self.ctx.clone());
         std::thread::spawn(move || {
             let news = std::panic::catch_unwind(std::panic::AssertUnwindSafe(job));
-            let _ = tell.send(news.unwrap_or_else(|_| News::Step(trouble("Something went wrong", "Restitcher made a mistake with this file. Please report it.".into()))));
+            let _ = tell.send(news.unwrap_or_else(|_| News::Step(trouble(MISTAKE.0, MISTAKE.1.into()))));
             ctx.request_repaint();
         });
     }
@@ -134,7 +160,38 @@ impl App {
         busy("Opening")
     }
 
+    fn opening_in_page(&mut self, files: Vec<File>) -> Step {
+        let Some(web) = &mut self.web else { return Step::Start };
+        self.case = Case::default();
+        if files.is_empty() {
+            return trouble("I can't open this one", "Your browser couldn't read it.".into());
+        }
+        web.page.work(web::pack(&Job::Open, &files));
+        plugin_common::files::keep_in_memory(); // a problem report may take the design along
+        for (name, data) in &files {
+            let _ = plugin_common::files::write(name, data);
+        }
+        self.case.file = Some(files[0].0.clone());
+        web.input = files;
+        busy("Opening")
+    }
+
+    fn convert_in_page(&mut self) {
+        let (Some(web), Step::Opened(o)) = (&self.web, &self.step) else { return };
+        let to = o.choices[o.chosen].0.clone();
+        let mut output = PathBuf::from(target_name(o, &to));
+        if let Some(font) = o.doc.font.as_ref().filter(|_| to.info.extensions.iter().any(|e| output.as_os_str() == e.as_str())) {
+            output = Path::new(&file_name(&font.name)).join(output);
+        }
+        web.page.work(web::pack(&Job::Convert { from: o.from.info.id.clone(), to: to.info.id.clone(), output: output.clone() }, &web.input));
+        (self.case.output, self.case.to) = (Some(output), Some(to));
+        self.step = busy("Restitching");
+    }
+
     fn convert(&mut self, frame: &eframe::Frame) {
+        if self.web.is_some() {
+            return self.convert_in_page();
+        }
         let Step::Opened(o) = &self.step else { return };
         let to = o.choices[o.chosen].0.clone();
         let home = o.file.parent().unwrap_or(Path::new(".")).to_path_buf();
@@ -185,9 +242,27 @@ impl App {
         });
     }
 
+    /// Then a new design would throw away what was written, or come in between.
+    fn is_busy(&self) -> bool {
+        matches!(self.step, Step::Busy(..) | Step::Report(_))
+    }
+
     fn listen(&mut self) {
         while let Ok(news) = self.news.1.try_recv() {
+            let news = match news {
+                News::Done(answer) => {
+                    let (step, output) = web::understand(self.plugins.as_deref().unwrap_or_default(), answer);
+                    if let Some(web) = &mut self.web {
+                        web.output = output;
+                    }
+                    News::Step(step)
+                }
+                News::Files(_) if self.is_busy() => continue,
+                News::Files(files) => News::Step(self.opening_in_page(files)),
+                other => other,
+            };
             match news {
+                News::Files(_) | News::Done(_) => {}
                 News::Step(step) => {
                     if let Step::Opened(o) = &step {
                         self.case = Case { file: Some(o.file.clone()), from: Some(o.from.clone()), is_font: o.doc.font.is_some(), ..Default::default() };
@@ -233,6 +308,17 @@ impl App {
 
     /// The one place that sends anything, and only after a press on Send.
     fn send(&self, report: report::Report) {
+        match &self.web {
+            Some(web) => web.page.send(&self.inbox, report.body()),
+            #[cfg(not(target_arch = "wasm32"))]
+            None => self.send_from_here(report),
+            #[cfg(target_arch = "wasm32")]
+            None => {}
+        }
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    fn send_from_here(&self, report: report::Report) {
         let (tell, ctx, inbox) = (self.news.0.clone(), self.ctx.clone(), self.inbox.clone());
         std::thread::spawn(move || {
             let result = std::panic::catch_unwind(|| report::send(&inbox, &report));
@@ -357,9 +443,10 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.listen();
-        let busy = matches!(self.step, Step::Busy(..) | Step::Report(_)); // a new design would throw away what was written
+        let busy = self.is_busy();
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
-        if let Some(file) = dropped.filter(|_| !busy) {
+        // a web page takes them itself, whole folders too
+        if let Some(file) = dropped.filter(|_| !busy && self.web.is_none()) {
             self.step = self.opening(file);
         }
         let hovering = !busy && ui.input(|i| !i.raw.hovered_files.is_empty());
@@ -371,6 +458,7 @@ impl eframe::App for App {
             return hover(ui, page);
         }
         let can_report = !self.inbox.is_empty();
+        let in_page = self.web.is_some();
         let mut press = Press::Nothing;
         let next = match &mut self.step {
             Step::Start => self.start(ui, page, frame),
@@ -383,11 +471,11 @@ impl eframe::App for App {
                 None
             }
             Step::Saved { file, format, notes } => {
-                press = saved(ui, page, file, format, notes, can_report);
+                press = saved(ui, page, file, format, notes, in_page, can_report);
                 None
             }
             Step::Trouble { title, text, plugin_may_help } => {
-                press = sorry(ui, page, title, text, *plugin_may_help, can_report);
+                press = sorry(ui, page, title, text, plugin_may_help.then_some(in_page), can_report);
                 None
             }
             Step::Report(form) => {
@@ -416,6 +504,11 @@ impl eframe::App for App {
             Press::Nothing => {}
             Press::Back => self.step = Step::Start,
             Press::Convert => self.convert(frame),
+            Press::Take => match (&self.web, &self.step) {
+                (Some(web), Step::Saved { file, .. }) => web.page.download(&name_of(file), &web.output),
+                (None, Step::Saved { file, .. }) => show_in_folder(file),
+                _ => {}
+            },
             Press::Report => self.report(),
         }
     }
@@ -454,6 +547,8 @@ enum Press {
     Nothing,
     Back,
     Convert,
+    /// Show the new file, or download it.
+    Take,
     Report,
 }
 
@@ -471,6 +566,9 @@ impl App {
         say(ui, words(drop, c.y + 56.0, 26.0), "and take it to another program", 17.0, false, SOFT_INK);
         let mut next = None;
         if button(ui, Rect::from_center_size(c + vec2(0.0, 116.0), vec2(184.0, 54.0)), "Choose a file", CORAL, 19.0) {
+            if let Some(web) = &self.web {
+                web.page.choose_files();
+            }
             let mut ends: Vec<String> = self.plugins.iter().flatten().flat_map(|p| &p.info.extensions).filter_map(|e| Some(e.rsplit('.').next()?.into())).collect();
             ends.sort();
             ends.dedup();
@@ -533,6 +631,12 @@ impl App {
                 Ok(()) => find(Some(&folder), None),
                 Err(e) => News::Step(trouble("It is still there", e.to_string())),
             });
+        }
+        if self.web.is_some() {
+            if button(ui, row(page, 0.0, 56.0, page.width()), "More formats in the download", BUTTER, 18.0) {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(DOWNLOAD));
+            }
+            return None;
         }
         let half = (page.width() - 12.0) / 2.0;
         let bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 56.0), vec2(half, 56.0));
@@ -629,7 +733,7 @@ fn in_front(severity: Severity) -> &'static str {
     }
 }
 
-fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity, String)], can_report: bool) -> Press {
+fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity, String)], in_page: bool, can_report: bool) -> Press {
     let mut card = page;
     card.max.y -= 74.0;
     shape(ui, card, 56.0, MINT);
@@ -661,16 +765,19 @@ fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity,
     }
     let half = (page.width() - 12.0) / 2.0;
     let bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 58.0), vec2(half, 58.0));
-    if button(ui, bottom, "Show file", BUTTER, 19.0) {
-        show_in_folder(file);
+    // in a page the file isn't there yet, so getting it is what comes next
+    let (take, colors) = if in_page { ("Download", [CORAL, BUTTER]) } else { ("Show file", [BUTTER, CORAL]) };
+    if button(ui, bottom, take, colors[0], 19.0) {
+        return Press::Take;
     }
     if can_report && link(ui, pos2(card.center().x, card.bottom() - 24.0), ASK, 15.0, MINT) {
         return Press::Report;
     }
-    if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Convert another", CORAL, 19.0) { Press::Back } else { Press::Nothing }
+    if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Convert another", colors[1], 19.0) { Press::Back } else { Press::Nothing }
 }
 
-fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: bool, can_report: bool) -> Press {
+/// `plugin_may_help`: if so, is this a web page? There, plugins can't be added.
+fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: Option<bool>, can_report: bool) -> Press {
     let mut card = page;
     card.max.y -= 74.0;
     shape(ui, card, 56.0, PINK);
@@ -684,10 +791,11 @@ fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: bool
     });
     let half = (page.width() - 12.0) / 2.0;
     let mut bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 58.0), vec2(page.width(), 58.0));
-    if plugin_may_help {
+    if let Some(in_page) = plugin_may_help {
         bottom.set_width(half);
-        if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Find plugins", BUTTER, 19.0) {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(MORE_PLUGINS));
+        let (label, address) = if in_page { ("Get the app", DOWNLOAD) } else { ("Find plugins", MORE_PLUGINS) };
+        if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), label, BUTTER, 19.0) {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(address));
         }
     }
     if can_report && link(ui, pos2(card.center().x, card.bottom() - 24.0), ASK, 15.0, PINK) {

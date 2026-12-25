@@ -1,10 +1,9 @@
 //! What a problem report holds, and the only place in Restitcher that uses the network: `send`, when a person presses Send.
 
-use eframe::egui::{Color32, ColorImage, IconData};
-use eframe::icon_data::IconDataExt;
+use eframe::egui::{Color32, ColorImage};
+use plugin_common::{files, png::png};
 use restitcher_core::plugin::Plugin;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// Where reports go: the address of the Worker in `reports/`, with `/report` at the end. While this is empty there is no inbox, and the app doesn't
 /// offer to send anything.
@@ -53,7 +52,7 @@ pub struct Report {
 impl Case {
     /// A font can be a folder of files, and is hardly ever the user's to give away, so only designs are offered.
     pub fn design(&self) -> Option<&Path> {
-        self.file.as_deref().filter(|f| !self.is_font && f.is_file())
+        self.file.as_deref().filter(|f| !self.is_font && files::size(f).is_some())
     }
 
     /// Words that may say who or what the design is for: names of files and folders, and of the user.
@@ -93,10 +92,11 @@ impl Report {
     pub fn new(case: &Case, answers: &Answers, plugins: &[Plugin], broken: &[String]) -> Result<Report, String> {
         let mut r = Report::default();
         if let Some(p) = case.picture.as_ref().filter(|_| answers.with_picture) {
-            r.picture = png(p)?;
+            let rgba: Vec<u8> = p.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
+            r.picture = png(p.resolution(), &rgba);
         }
         if let Some(f) = case.design().filter(|_| answers.with_file) {
-            r.file = std::fs::read(f).map_err(|e| format!("The design file can't be read: {e}"))?;
+            r.file = files::read(f).map_err(|e| format!("The design file can't be read: {e}"))?;
             if r.file.len() as u64 > MAX_FILE {
                 return Err(format!("The design file is too large to send. At most {} fit.", size(MAX_FILE as usize)));
             }
@@ -106,6 +106,7 @@ impl Report {
             "macos" => "macOS",
             "windows" => "Windows",
             "linux" => "Linux",
+            "unknown" => "the web", // a browser doesn't say more
             other => other,
         };
         let mut lines = vec![format!("Restitcher {} on {system} ({})", env!("CARGO_PKG_VERSION"), std::env::consts::ARCH)];
@@ -175,10 +176,6 @@ pub fn size(bytes: usize) -> String {
         1024..1_048_576 => format!("{} KB", bytes.div_ceil(1024)),
         _ => format!("{:.1} MB", bytes as f64 / 1_048_576.0).replace(".0 ", " "),
     }
-}
-fn png(p: &ColorImage) -> Result<Vec<u8>, String> {
-    let rgba = p.pixels().iter().flat_map(|c| c.to_srgba_unmultiplied()).collect();
-    IconData { rgba, width: p.resolution()[0] as u32, height: p.resolution()[1] as u32 }.to_png_bytes()
 }
 /// The picture as it is on the screen, without see-through parts.
 pub fn on(p: &ColorImage, paper: Color32) -> ColorImage {
@@ -285,23 +282,30 @@ fn hide_quoted(text: &[char]) -> Vec<char> {
     s.chars().collect()
 }
 
+pub const NO_ANSWER: &str = "The inbox didn't answer, so I don't know if your report arrived. Sending it again does no harm.";
+
 /// Sends it and gives back its number, or says in words why that didn't work.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn send(inbox: &str, report: &Report) -> Result<String, String> {
     let agent = ureq::Agent::config_builder()
         .https_only(!inbox.starts_with("http://127.0.0.1:")) // our own tests
         .user_agent(concat!("Restitcher/", env!("CARGO_PKG_VERSION")))
         .max_redirects(0)
         .http_status_as_error(false)
-        .timeout_connect(Some(Duration::from_secs(15)))
-        .timeout_global(Some(Duration::from_secs(120)))
+        .timeout_connect(Some(std::time::Duration::from_secs(15)))
+        .timeout_global(Some(std::time::Duration::from_secs(120)))
         .build()
         .new_agent();
     let result = agent.post(inbox).header("content-type", "application/x-restitcher-report").send(&report.body()[..]);
     let mut answer = result.map_err(|e| in_words(&e))?;
     let text = answer.body_mut().with_config().limit(1000).read_to_string().unwrap_or_default();
+    self::answer(answer.status().as_u16(), &text)
+}
+
+/// The inbox says as little as it can; here it becomes a sentence, or the report's number.
+pub fn answer(status: u16, text: &str) -> Result<String, String> {
     let number = text.trim().strip_prefix("number ").filter(|n| n.len() == 7 && n.chars().all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '-'));
-    // the inbox says as little as it can; here it becomes a sentence
-    let why = match (answer.status().as_u16(), text.trim(), number) {
+    let why = match (status, text.trim(), number) {
         (201, _, Some(n)) => return Ok(n.into()),
         (503, "paused", _) => "Reports are paused right now. Please try again another day.",
         (429, "wait", _) => "That was a lot at once. Please wait a minute and try again.",
@@ -312,6 +316,7 @@ pub fn send(inbox: &str, report: &Report) -> Result<String, String> {
     Err(why.into())
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn in_words(e: &ureq::Error) -> String {
     use std::io::ErrorKind::{ConnectionRefused, HostUnreachable, NetworkUnreachable};
     use ureq::{Error, Timeout};
@@ -319,7 +324,7 @@ fn in_words(e: &ureq::Error) -> String {
         Error::HostNotFound | Error::ConnectionFailed | Error::Timeout(Timeout::Resolve | Timeout::Connect) => "I can't reach the inbox. Are you online?".into(),
         Error::Io(e) if [ConnectionRefused, HostUnreachable, NetworkUnreachable].contains(&e.kind()) => "I can't reach the inbox. Are you online?".into(),
         Error::Tls(_) | Error::Rustls(_) => "There is no safe connection to the inbox, so nothing was sent.".into(),
-        _ => "The inbox didn't answer, so I don't know if your report arrived. Sending it again does no harm.".into(),
+        _ => NO_ANSWER.into(),
     }
 }
 

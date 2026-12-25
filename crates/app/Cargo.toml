@@ -12,15 +12,26 @@ name = "restitcher_app"
 restitcher-core.workspace = true
 embroidery-intent.workspace = true
 plugin-common.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+web-time = "1.1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "links", "system_fonts", "wayland", "wgpu", "x11"] }
 rfd = "0.18.0"
 # Only for sending a problem report (src/report.rs). It brings its own encryption and list of trusted certificates.
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
+
+# In a web page. WebGL, because every browser has it; the page's own `fetch` sends a report.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+eframe = { version = "0.38.1", default-features = false, features = ["glow"] }
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.23"
 
 [dev-dependencies]
 egui_kittest = { version = "0.38.1", features = ["eframe", "wgpu"] }
-serde_json.workspace = true
+restitcher-plugin-inkstitch = { path = "../../plugins/inkstitch" }
+restitcher-plugin-vemb = { path = "../../plugins/vemb" }
+restitcher-plugin-zigzag = { path = "../../plugins/zigzag" }
 tempfile = "3.27.0"

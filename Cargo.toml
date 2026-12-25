@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/format", "crates/core", "crates/cli", "crates/app", "crates/common", "crates/sew", "plugins/inkstitch", "plugins/vemb", "plugins/zigzag"]
+members = ["crates/format", "crates/core", "crates/cli", "crates/app", "crates/common", "crates/sew", "crates/web", "plugins/inkstitch", "plugins/vemb", "plugins/zigzag"]
 
 [workspace.package]
 version = "0.1.1"
@@ -17,3 +17,12 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std", "o
 
 [profile.release]
 strip = true
+
+# For the web page: small before fast.
+[profile.web]
+inherits = "release"
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = false # wasm-opt does it, after reading there which instructions are used
