@@ -18,6 +18,11 @@ pub fn write(doc: &Document) -> Result<(Vec<u8>, Vec<Warning>), String> {
     } else {
         "ZigZag gets the outlines of the letters and makes the satins and fills itself; directions, densities and underlay stay behind"
     })];
+    let runs = font.glyphs.iter().flat_map(|g| &g.objects).filter(|o| o.kind == ObjectKind::Run).count() as u32;
+    if !lines && runs > 0 {
+        let text = "lines in a font that also has satins or fills: they become thin shapes, which ZigZag sews as narrow satins";
+        warnings.push(Warning { count: Some(runs), ..Warning::new("lines-widened", Severity::Changed, None, text) });
+    }
     warnings.push(Warning::new("font-renamed", Severity::Changed, None, format!("the font is called \"{name}\" there, so it isn't mixed up with the original")));
     warnings.extend(made.warnings);
     Ok((made.data, warnings))

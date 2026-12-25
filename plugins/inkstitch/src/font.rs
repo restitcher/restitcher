@@ -260,12 +260,17 @@ pub fn write(doc: &Document, file: &Path) -> Result<Vec<Warning>, String> {
     let mut warnings = vec![];
     let mut files: BTreeMap<&str, Vec<(String, Drawing)>> = BTreeMap::new();
     let mut advances = Map::new();
+    let mut larger = 0;
     for g in &font.glyphs {
         let parts: Vec<&str> = g.variant.as_deref().unwrap_or_default().split('/').filter(|p| !p.is_empty()).collect();
         let direction = DIRECTIONS.into_iter().find(|d| parts.contains(d));
         let form = parts.iter().find(|p| !DIRECTIONS.contains(p));
-        if g.from_height_mm.is_some() || form.is_some_and(|f| !["isol", "init", "medi", "fina"].contains(f)) {
-            let text = format!("\"{}\" ({}): Ink/Stitch has one shape per letter", g.char, form.unwrap_or(&"for larger sizes"));
+        if g.from_height_mm.is_some() {
+            larger += 1;
+            continue;
+        }
+        if let Some(form) = form.filter(|f| !["isol", "init", "medi", "fina"].contains(f)) {
+            let text = format!("\"{}\" ({form}): Ink/Stitch has one shape per letter", g.char);
             warnings.push(Warning::new("letter-left-out", Severity::Lost, None, text));
             continue;
         }
@@ -276,6 +281,10 @@ pub fn write(doc: &Document, file: &Path) -> Result<Vec<Warning>, String> {
         // Letter spacing has no place in the file, so it becomes part of every advance.
         advances.entry(name.clone()).or_insert(json!(px(g.advance_mm + font.letter_spacing_mm.unwrap_or(0.0))));
         files.entry(file).or_default().push((name, d));
+    }
+    if larger > 0 {
+        let text = "shapes for larger sizes: Ink/Stitch has one shape per letter";
+        warnings.push(Warning { count: Some(larger), ..Warning::new("letter-left-out", Severity::Lost, None, text) });
     }
     if font.letter_spacing_mm.is_some_and(|s| s != 0.0) {
         warnings.push(Warning::new("letter-spacing-merged", Severity::Changed, None, "the fixed gap between letters is now part of each letter's width"));

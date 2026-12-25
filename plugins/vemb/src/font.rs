@@ -83,6 +83,11 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         };
         for c in chars {
             let objects = all.objects(c, g["objects"].as_array().map_or(&[], Vec::as_slice), k)?;
+            // Every version has all letters; those that stay the same are one here.
+            let same = |g: &Glyph| g.objects.len() == objects.len() && g.objects.iter().zip(&objects).all(|(a, b)| Object { id: b.id.clone(), ..a.clone() } == *b);
+            if glyphs.iter().rfind(|g| g.char == *c).is_some_and(same) {
+                continue;
+            }
             let from_height_mm = least(versions[*n]).filter(|_| *n > 0).map(|s| round(s * share));
             glyphs.push(Glyph { char: c.clone(), from_height_mm, advance_mm: advance(*gid), objects, ..Default::default() });
         }
@@ -116,6 +121,10 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         kept.insert("embedding".into(), embedding.into());
     }
     doc.ext.insert("vemb".into(), kept);
+    // Nothing in the file says which way it runs, so the program looks at the letters, and so do we.
+    let letters = || glyphs.iter().filter_map(|g| g.char.chars().next()).filter(|c| c.is_alphabetic());
+    let leftward = letters().filter(|c| matches!(c, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}')).count();
+    let direction = (leftward * 2 > letters().count()).then_some(Direction::Rtl);
     let limit = |v: Option<&&Value>, key: &str| v.and_then(|v| v[key].as_f64()).filter(|s| *s > 0.0).map(|s| round(s * share));
     doc.font = Some(Font {
         name: text(&info["family"]).unwrap_or_else(|| "Font".into()),
@@ -126,6 +135,7 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         space_mm: face.glyph_index(' ').map(|g| advance(g.0)),
         license: Some(license_text.join("; ")).filter(|t| !t.is_empty()),
         kerning: kerning(&face, &typed, mm),
+        direction,
         glyphs,
         ..Default::default()
     });
