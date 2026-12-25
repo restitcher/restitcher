@@ -1,4 +1,5 @@
 // The inbox for problem reports from the app: a Cloudflare Worker that takes in one report at a time and keeps it for 90 days.
+// It also comes from the web page of the app; browsers ask first whether that page may send something here.
 // Nothing can be read, listed or changed from outside, nothing is mailed, and nothing in a report is ever opened or run here.
 //
 // A report is one POST to /report. Its body: a line `restitcher-report 1 TEXT PICTURE FILE` with the size of each part in bytes, then the text,
@@ -10,7 +11,17 @@ const MOST = { text: 48 * KB, picture: 2 * MB, file: 5 * MB };
 const DAILY = 200;
 const KEEP = 90 * 24 * 3600;
 
-const answer = (status, text) => new Response(text + "\n", { status, headers: { "content-type": "text/plain", "cache-control": "no-store" } });
+/** The one page that may. A program doesn't ask, so this holds back other people's pages and nothing else. */
+const PAGE = "https://restitcher.github.io";
+
+const answer = (status, text) =>
+  new Response(text + "\n", { status, headers: { "content-type": "text/plain", "cache-control": "no-store", "access-control-allow-origin": PAGE } });
+/** What a browser wants to know before it sends a report. */
+const may = () =>
+  new Response(null, {
+    status: 204,
+    headers: { "access-control-allow-origin": PAGE, "access-control-allow-methods": "POST", "access-control-allow-headers": "content-type", "access-control-max-age": "7200" },
+  });
 
 export default {
   async fetch(request, env) {
@@ -24,6 +35,8 @@ export default {
 
 async function take(request, env) {
   if (new URL(request.url).pathname !== "/report") return answer(404, "nothing here");
+  if (request.method === "OPTIONS") return may();
+  if ((request.headers.get("origin") ?? PAGE) !== PAGE) return answer(403, "not from this page");
   if (request.method !== "POST") return answer(405, "only POST");
   if (request.headers.get("content-type") !== "application/x-restitcher-report") return answer(415, "not a report");
   const size = request.headers.get("content-length") ?? "";

@@ -50,13 +50,31 @@ test("a report is stored as it came, for 90 days", async () => {
 
 test("nothing can be read, and only a report gets in", async () => {
   const { send, stored } = cloudflare();
-  for (const method of ["GET", "HEAD", "PUT", "DELETE", "OPTIONS"]) assert.equal((await send(report(), { method }))[0], 405, method);
+  for (const method of ["GET", "HEAD", "PUT", "DELETE"]) assert.equal((await send(report(), { method }))[0], 405, method);
   for (const path of ["/", "/reports", "/report/", "/report/ABC-DEF", "/paused"]) assert.equal((await send(report(), { path }))[0], 404, path);
   assert.equal((await send(report(), { "content-type": "text/plain" }))[0], 415);
   assert.equal((await send(report(), { "content-length": null }))[0], 411);
   assert.equal((await send(report(), { "content-length": "-1" }))[0], 411);
   assert.deepEqual(await send(Buffer.from("hello")), [400, "not a report"]);
   assert.equal(stored.size, 0);
+});
+
+test("a browser may send one from our page, and from no other", async () => {
+  const { env, send, stored } = cloudflare();
+  const page = "https://restitcher.github.io";
+  const ask = await worker.fetch(new Request("https://inbox.example.com/report", { method: "OPTIONS", headers: { origin: page } }), env);
+  assert.equal(ask.status, 204);
+  assert.equal(ask.headers.get("access-control-allow-origin"), page);
+  assert.equal(ask.headers.get("access-control-allow-methods"), "POST");
+  assert.equal(ask.headers.get("access-control-allow-headers"), "content-type");
+  assert.equal(stored.size, 0);
+  assert.equal((await send(Buffer.alloc(0), { method: "OPTIONS", path: "/" }))[0], 404);
+  assert.equal((await send(report(), { origin: page }))[0], 201);
+  for (const origin of ["https://example.com", "https://restitcher.github.io.example.com", "null"]) assert.equal((await send(report(), { origin }))[0], 403, origin);
+  assert.equal(stored.size, 1);
+  // The page has to be able to read a refusal too, or it can't say why.
+  const r = await worker.fetch(new Request("https://inbox.example.com/report", { method: "GET", headers: { origin: page } }), env);
+  assert.deepEqual([r.status, r.headers.get("access-control-allow-origin")], [405, page]);
 });
 
 test("something too large is refused before it is read", async () => {
