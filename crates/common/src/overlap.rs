@@ -35,6 +35,11 @@ pub fn area(a: &Area) -> Shapes {
     rings.simplify_shape(FillRule::EvenOdd)
 }
 
+/// The same shapes, their edges moved outward by this much; less than 0: inward.
+pub fn grown(shapes: &Shapes, by: f64) -> Shapes {
+    shapes.outline(&OutlineStyle::new(by).line_join(LineJoin::Miter(0.5)))
+}
+
 /// The ground an object is sewn on, without pull compensation.
 pub fn ground(o: &Object) -> Shapes {
     if let Some([a, b]) = &o.rails {
