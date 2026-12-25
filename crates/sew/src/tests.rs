@@ -263,3 +263,16 @@ fn a_wild_underlay_leaves_the_rest() {
         }
     }
 }
+
+#[test]
+fn wild_pull_compensation_is_limited() {
+    for wild in [1e9, -1e9, 1e300] {
+        for o in [area("M 0,0 L 20,0 L 20,20 L 0,20 Z", &[], Stitch::default()), band("M 0,0 L 20,0", 4.0)] {
+            let stitch = Stitch { pull_mm: Some([wild, 0.0]), pull_percent: Some([0.0, wild]), ..Default::default() };
+            let doc = design(vec![Object { stitch: Some(stitch), ..o }]);
+            let sewn = sew(&doc);
+            assert_eq!(sewn.warnings.iter().filter(|w| w.code == "pull-limited").count(), 2);
+            assert!(sewn.parts.iter().all(|p| p.needles.len() < 20_000));
+        }
+    }
+}

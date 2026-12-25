@@ -10,6 +10,9 @@ pub const LINE: f64 = 2.5;
 /// From the edge to an underlay along it.
 pub const INSET: f64 = 0.4;
 
+/// More pull compensation than this, in mm and in percent of the width, is a mistake in the file.
+const MOST_PULL: [f64; 2] = [20.0, 500.0];
+
 /// The design with every setting `sew` uses. Writers that store settings next to the stitches need it, so both say the same.
 pub fn settle(mut doc: Document) -> (Document, Vec<Warning>) {
     fn all(list: &mut [Object], warnings: &mut Vec<Warning>) {
@@ -63,6 +66,13 @@ pub fn one<'a>(o: &'a Object, warnings: &mut Vec<Warning>) -> Cow<'a, Object> {
         _ => vec![],
     };
     let mut s = new.stitch.take().unwrap_or_default();
+    for (pull, most) in [&mut s.pull_mm, &mut s.pull_percent].into_iter().zip(MOST_PULL) {
+        let sound = pull.map(|p| p.map(|v| v.clamp(-most, most)));
+        if sound != *pull {
+            warn("pull-limited", Severity::Changed, "pull compensation that no one can mean was limited");
+            *pull = sound;
+        }
+    }
     match new.kind {
         ObjectKind::Satin => {
             s.spacing_mm = fixed(&s.spacing_mm, satin::SPACING, 0.05).map(Size::Fixed);
