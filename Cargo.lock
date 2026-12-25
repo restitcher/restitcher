@@ -996,7 +996,7 @@ dependencies = [
 
 [[package]]
 name = "embroidery-intent"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "jsonschema",
  "serde",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "embroidery-sew"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "embroidery-intent",
  "plugin-common",
@@ -2774,7 +2774,7 @@ checksum = "b4596b6d070b27117e987119b4dac604f3c58cfb0b191112e24771b2faeac1a6"
 
 [[package]]
 name = "plugin-common"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "embroidery-intent",
  "i_overlay",
@@ -3066,7 +3066,7 @@ checksum = "19b30a45b0cd0bcca8037f3d0dc3421eaf95327a17cad11964fb8179b4fc4832"
 
 [[package]]
 name = "restitcher"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "embroidery-intent",
  "restitcher-core",
@@ -3075,7 +3075,7 @@ dependencies = [
 
 [[package]]
 name = "restitcher-app"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "eframe",
  "egui_kittest",
@@ -3096,7 +3096,7 @@ dependencies = [
 
 [[package]]
 name = "restitcher-core"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "embroidery-intent",
  "serde",
@@ -3106,7 +3106,7 @@ dependencies = [
 
 [[package]]
 name = "restitcher-plugin-inkstitch"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "embroidery-intent",
  "lzma-rs",
@@ -3120,7 +3120,7 @@ dependencies = [
 
 [[package]]
 name = "restitcher-plugin-vemb"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "embroidery-intent",
  "plugin-common",
@@ -3132,7 +3132,7 @@ dependencies = [
 
 [[package]]
 name = "restitcher-plugin-zigzag"
-version = "0.1.1"
+version = "0.2.0"
 dependencies = [
  "embroidery-intent",
  "plugin-common",

@@ -43,6 +43,7 @@ Other formats are added as [plugins](docs/PLUGINS.md), some of them in repositor
 - `crates/app`: the window, on top of the same core
 - `crates/web`, `web`: the same window as a web page, with the three plugins built in. A design stays in the browser
 - `crates/common`: what the plugins share
+- `crates/sew`: makes stitches from shapes and settings, for formats that keep the stitches in the file
 - `reports`: the inbox for problem reports
 - `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb`: the plugins in the download, separate programs like all others
 
