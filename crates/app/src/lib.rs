@@ -1,11 +1,15 @@
 //! The window: drop a file, choose a format, done. All the work is done by the core and its plugins, on a thread of their own.
 
 mod drawing;
+mod form;
 mod look;
+mod report;
 
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Ui};
 use embroidery_intent::{Document, Severity, Warning};
+use form::{Form, ASK};
 use look::*;
+use report::Case;
 use restitcher_core::plugin::{self, Plugin};
 use restitcher_core::{choose, deliver, fit, Allow, Error};
 use std::collections::BTreeMap;
@@ -58,11 +62,13 @@ enum Step {
     /// Not started yet: a plugin is a program, so the user says yes first.
     NewPlugin(PathBuf),
     Formats(Option<String>),
+    Report(Box<Form>),
 }
 
 enum News {
     Plugins(Vec<Plugin>, Vec<Error>, Option<String>),
     Step(Step),
+    Sent(Result<String, String>),
 }
 
 pub struct App {
@@ -71,6 +77,10 @@ pub struct App {
     broken: Vec<String>,
     step: Step,
     ask: Answer,
+    /// Where problem reports go; empty if there is no inbox.
+    pub inbox: String,
+    /// What a problem report would be about.
+    case: Case,
     /// Where added plugins go; `None` if there is no home folder.
     folder: Option<PathBuf>,
     news: (Sender<News>, Receiver<News>),
@@ -85,6 +95,8 @@ impl App {
             broken: vec![],
             step: Step::Start,
             ask,
+            inbox: report::INBOX.into(),
+            case: Case::default(),
             folder,
             news: channel(),
             ctx: ctx.clone(),
@@ -111,10 +123,12 @@ impl App {
     }
 
     /// A dropped or chosen file: a design, or a plugin.
-    fn opening(&self, file: PathBuf) -> Step {
+    fn opening(&mut self, file: PathBuf) -> Step {
+        self.case = Case::default();
         if plugin::is_named_like_one(&file) {
             return Step::NewPlugin(file);
         }
+        self.case.file = Some(file.clone());
         let (plugins, folder) = (self.plugins.clone(), self.folder.clone());
         self.work(move || News::Step(read(&plugins.unwrap_or_else(|| plugin::find_with(folder.as_deref()).0), file)));
         busy("Opening")
@@ -135,12 +149,14 @@ impl App {
             if !file.to_string_lossy().to_lowercase().ends_with(&format!(".{extension}")) {
                 file.as_mut_os_string().push(format!(".{extension}"));
                 if file.exists() {
+                    (self.case.output, self.case.to) = (Some(file.clone()), Some(to.clone()));
                     self.step = trouble("That file exists already", format!("Choose another name than {}.", name_of(&file)));
                     return;
                 }
             }
             file
         };
+        (self.case.output, self.case.to) = (Some(output.clone()), Some(to.clone()));
         if same(&output, &o.file) {
             self.step = trouble("That is the file you opened", "Give the new one another name, so you keep both.".into());
             return;
@@ -172,7 +188,18 @@ impl App {
     fn listen(&mut self) {
         while let Ok(news) = self.news.1.try_recv() {
             match news {
-                News::Step(step) => self.step = step,
+                News::Step(step) => {
+                    if let Step::Opened(o) = &step {
+                        self.case = Case { file: Some(o.file.clone()), from: Some(o.from.clone()), is_font: o.doc.font.is_some(), ..Default::default() };
+                        self.case.picture = o.picture.as_ref().map(|p| report::on(p, under(o.light)));
+                    }
+                    self.step = step;
+                }
+                News::Sent(result) => {
+                    if let Step::Report(form) = &mut self.step {
+                        form.sent(result);
+                    }
+                }
                 News::Plugins(list, broken, added) => {
                     self.plugins = Some(list);
                     self.broken = broken.iter().map(ToString::to_string).collect();
@@ -182,6 +209,36 @@ impl App {
                 }
             }
         }
+    }
+}
+
+impl App {
+    /// The form for a problem report, with what stands on the screen now.
+    fn report(&mut self) {
+        let back = std::mem::replace(&mut self.step, Step::Start);
+        let mut case = self.case.clone();
+        match &back {
+            Step::Opened(o) => {
+                let (to, left_out) = &o.choices[o.chosen];
+                case.to = Some(to.clone());
+                case.said = left_out.iter().cloned().collect();
+            }
+            Step::Saved { notes, .. } => case.said = notes.iter().map(|(s, text)| format!("{}{text}", in_front(*s))).collect(),
+            Step::Trouble { title, text, .. } => case.said = vec![format!("{title}. {text}")],
+            _ => {}
+        }
+        let plugins = self.plugins.clone().unwrap_or_default();
+        self.step = Step::Report(Box::new(Form::new(&self.ctx, back, case, plugins, self.broken.clone())));
+    }
+
+    /// The one place that sends anything, and only after a press on Send.
+    fn send(&self, report: report::Report) {
+        let (tell, ctx, inbox) = (self.news.0.clone(), self.ctx.clone(), self.inbox.clone());
+        std::thread::spawn(move || {
+            let result = std::panic::catch_unwind(|| report::send(&inbox, &report));
+            let _ = tell.send(News::Sent(result.unwrap_or_else(|_| Err("Something went wrong here, and I don't know if your report arrived.".into()))));
+            ctx.request_repaint();
+        });
     }
 }
 
@@ -299,7 +356,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut Ui, frame: &mut eframe::Frame) {
         self.listen();
-        let busy = matches!(self.step, Step::Busy(..));
+        let busy = matches!(self.step, Step::Busy(..) | Step::Report(_)); // a new design would throw away what was written
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         if let Some(file) = dropped.filter(|_| !busy) {
             self.step = self.opening(file);
@@ -312,22 +369,34 @@ impl eframe::App for App {
         if hovering {
             return hover(ui, page);
         }
+        let can_report = !self.inbox.is_empty();
+        let mut press = Press::Nothing;
         let next = match &mut self.step {
             Step::Start => self.start(ui, page, frame),
             Step::Busy(what, since) => {
                 wait(ui, page, what, *since);
                 None
             }
-            Step::Opened(o) => match opened(ui, page, o) {
-                Press::Nothing => None,
-                Press::Back => Some(Step::Start),
-                Press::Convert => {
-                    self.convert(frame);
-                    None
+            Step::Opened(o) => {
+                press = opened(ui, page, o, can_report);
+                None
+            }
+            Step::Saved { file, format, notes } => {
+                press = saved(ui, page, file, format, notes, can_report);
+                None
+            }
+            Step::Trouble { title, text, plugin_may_help } => {
+                press = sorry(ui, page, title, text, *plugin_may_help, can_report);
+                None
+            }
+            Step::Report(form) => {
+                match form.show(ui, page) {
+                    form::Press::Nothing => {}
+                    form::Press::Back => self.step = std::mem::replace(&mut form.back, Step::Start),
+                    form::Press::Send(report) => self.send(report),
                 }
-            },
-            Step::Saved { file, format, notes } => saved(ui, page, file, format, notes),
-            Step::Trouble { title, text, plugin_may_help } => sorry(ui, page, title, text, *plugin_may_help),
+                None
+            }
             Step::NewPlugin(file) => match new_plugin(ui, page, file) {
                 Some(true) => {
                     let file = file.clone();
@@ -342,13 +411,19 @@ impl eframe::App for App {
         if let Some(step) = next {
             self.step = step;
         }
+        match press {
+            Press::Nothing => {}
+            Press::Back => self.step = Step::Start,
+            Press::Convert => self.convert(frame),
+            Press::Report => self.report(),
+        }
     }
 }
 
-fn row(page: Rect, bottom: f32, height: f32, wide: f32) -> Rect {
+pub(crate) fn row(page: Rect, bottom: f32, height: f32, wide: f32) -> Rect {
     Rect::from_center_size(pos2(page.center().x, page.bottom() - bottom - height / 2.0), vec2(wide.min(page.width()), height))
 }
-fn words(page: Rect, y: f32, height: f32) -> Rect {
+pub(crate) fn words(page: Rect, y: f32, height: f32) -> Rect {
     Rect::from_center_size(pos2(page.center().x, y), vec2(page.width() - 48.0, height))
 }
 fn time(ui: &Ui) -> f32 {
@@ -363,7 +438,7 @@ fn hover(ui: &mut Ui, page: Rect) {
     ui.ctx().request_repaint();
 }
 
-fn wait(ui: &mut Ui, page: Rect, what: &str, since: Instant) {
+pub(crate) fn wait(ui: &mut Ui, page: Rect, what: &str, since: Instant) {
     let back = mix(CREAM, PEACH, 0.45);
     shape(ui, page, 56.0, back);
     // most work is done before anyone could read this, so it comes up slowly instead of flashing
@@ -378,10 +453,11 @@ enum Press {
     Nothing,
     Back,
     Convert,
+    Report,
 }
 
 impl App {
-    fn start(&self, ui: &mut Ui, page: Rect, frame: &eframe::Frame) -> Option<Step> {
+    fn start(&mut self, ui: &mut Ui, page: Rect, frame: &eframe::Frame) -> Option<Step> {
         let mut drop = page;
         drop.max.y -= 62.0;
         shape(ui, drop, 56.0, PEACH);
@@ -474,7 +550,12 @@ impl App {
     }
 }
 
-fn opened(ui: &mut Ui, page: Rect, o: &mut Opened) -> Press {
+/// What the picture lies on.
+fn under(light: bool) -> Color32 {
+    if light { deeper(SKY, 0.35) } else { PAPER }
+}
+
+fn opened(ui: &mut Ui, page: Rect, o: &mut Opened, can_report: bool) -> Press {
     if icon(ui, page.left_top() + vec2(20.0, 20.0), "Back", Icon::Back, LILAC) {
         return Press::Back;
     }
@@ -520,21 +601,34 @@ fn opened(ui: &mut Ui, page: Rect, o: &mut Opened) -> Press {
     say(ui, words(page, y + 14.0, 24.0), "Take it to", 16.0, false, SOFT_INK);
 
     let card = Rect::from_min_max(page.min + vec2(0.0, 54.0), pos2(page.right(), y - 8.0));
-    shape(ui, card, 44.0, if o.light { deeper(SKY, 0.35) } else { PAPER });
+    shape(ui, card, 44.0, under(o.light));
+    let ask = if can_report { 26.0 } else { 0.0 };
     if let Some(p) = o.picture.take() {
         o.texture = Some(ui.ctx().load_texture("design", p, egui::TextureOptions::LINEAR));
     }
     if let Some(t) = &o.texture {
-        let room = Rect::from_min_max(card.min + vec2(24.0, 20.0), card.max - vec2(24.0, 44.0));
+        let room = Rect::from_min_max(card.min + vec2(24.0, 20.0), card.max - vec2(24.0, 44.0 + ask));
         let size = t.resolution_vec2() * (room.width() / t.resolution_vec2().x).min(room.height() / t.resolution_vec2().y);
         let uv = Rect::from_min_max(Pos2::ZERO, pos2(1.0, 1.0));
         ui.painter().image(t.id(), Rect::from_center_size(room.center(), size), uv, Color32::WHITE);
     }
-    say_short(ui, words(card, card.bottom() - 24.0, 22.0), &format!("{} · {}", o.from.info.name, o.facts), 15.0, false, if o.light { INK } else { SOFT_INK });
+    say_short(ui, words(card, card.bottom() - 24.0 - ask, 22.0), &format!("{} · {}", o.from.info.name, o.facts), 15.0, false, if o.light { INK } else { SOFT_INK });
+    if can_report && link(ui, pos2(card.center().x, card.bottom() - 24.0), ASK, 15.0, under(o.light)) {
+        return Press::Report;
+    }
     if go { Press::Convert } else { Press::Nothing }
 }
 
-fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity, String)]) -> Option<Step> {
+/// What comes before a warning.
+fn in_front(severity: Severity) -> &'static str {
+    match severity {
+        Severity::Lost => "Left out: ",
+        Severity::Changed => "Changed: ",
+        Severity::Info => "",
+    }
+}
+
+fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity, String)], can_report: bool) -> Press {
     let mut card = page;
     card.max.y -= 74.0;
     shape(ui, card, 56.0, MINT);
@@ -544,16 +638,18 @@ fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity,
     tick(ui, c, 19.0, 7.5, deeper(MINT, 1.0));
     say(ui, words(card, top + 78.0, 38.0), &format!("Ready for {format}"), 27.0, true, INK);
     say_short(ui, words(card, top + 108.0, 26.0), &name_of(file), 17.0, false, SOFT_INK);
+    let ask = if can_report { 24.0 } else { 0.0 };
     if !notes.is_empty() {
-        let list = Rect::from_min_max(pos2(card.left() + 22.0, top + 136.0), card.max - vec2(22.0, 22.0));
+        let list = Rect::from_min_max(pos2(card.left() + 22.0, top + 136.0), card.max - vec2(22.0, 22.0 + ask));
         let mut area = ui.new_child(egui::UiBuilder::new().max_rect(list));
         egui::ScrollArea::vertical().auto_shrink(false).show(&mut area, |ui| {
             ui.spacing_mut().item_spacing.y = 8.0;
             for (severity, text) in notes {
-                let (what, fill) = match severity {
-                    Severity::Lost => ("Left out: ", PINK),
-                    Severity::Changed => ("Changed: ", BUTTER),
-                    Severity::Info => ("", PAPER),
+                let what = in_front(*severity);
+                let fill = match severity {
+                    Severity::Lost => PINK,
+                    Severity::Changed => BUTTER,
+                    Severity::Info => PAPER,
                 };
                 let galley = ui.painter().layout(format!("{what}{text}"), font(15.0, false), INK, list.width() - 40.0);
                 let (r, _) = ui.allocate_exact_size(vec2(list.width(), galley.size().y + 22.0), egui::Sense::hover());
@@ -567,17 +663,20 @@ fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity,
     if button(ui, bottom, "Show file", BUTTER, 19.0) {
         show_in_folder(file);
     }
-    button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Convert another", CORAL, 19.0).then_some(Step::Start)
+    if can_report && link(ui, pos2(card.center().x, card.bottom() - 24.0), ASK, 15.0, MINT) {
+        return Press::Report;
+    }
+    if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Convert another", CORAL, 19.0) { Press::Back } else { Press::Nothing }
 }
 
-fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: bool) -> Option<Step> {
+fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: bool, can_report: bool) -> Press {
     let mut card = page;
     card.max.y -= 74.0;
     shape(ui, card, 56.0, PINK);
     let c = card.center() - vec2(0.0, 90.0);
     sewn_button(ui, c, 44.0, PAPER, PINK, 0.4);
     say(ui, words(card, c.y + 82.0, 36.0), title, 26.0, true, INK);
-    let room = Rect::from_min_max(pos2(card.left() + 36.0, c.y + 108.0), card.max - vec2(36.0, 24.0));
+    let room = Rect::from_min_max(pos2(card.left() + 36.0, c.y + 108.0), card.max - vec2(36.0, if can_report { 44.0 } else { 24.0 }));
     let mut area = ui.new_child(egui::UiBuilder::new().max_rect(room).layout(egui::Layout::top_down(egui::Align::Center)));
     egui::ScrollArea::vertical().auto_shrink(false).show(&mut area, |ui| {
         ui.vertical_centered(|ui| ui.add(egui::Label::new(egui::RichText::new(text).font(font(17.0, false)).color(INK)).wrap()));
@@ -590,7 +689,10 @@ fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: bool
             ui.ctx().open_url(egui::OpenUrl::new_tab(MORE_PLUGINS));
         }
     }
-    button(ui, bottom, "Try another file", CORAL, 19.0).then_some(Step::Start)
+    if can_report && link(ui, pos2(card.center().x, card.bottom() - 24.0), ASK, 15.0, PINK) {
+        return Press::Report;
+    }
+    if button(ui, bottom, "Try another file", CORAL, 19.0) { Press::Back } else { Press::Nothing }
 }
 
 /// Yes, no or nothing yet.

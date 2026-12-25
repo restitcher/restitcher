@@ -10,15 +10,16 @@ use plugin_common::Plugin;
 use std::path::Path;
 use std::process::ExitCode;
 
-const INFO: &str = r#"{
+const INFO: &str = concat!(r#"{
   "contract": 1,
+  "version": ""#, env!("CARGO_PKG_VERSION"), r#"",
   "id": "zigzag",
   "name": "ZigZag",
   "extensions": [".zigzag.svg", ".svg"],
   "recognizes": true,
   "reads": {"design": ["satin", "fill", "run", "manual"]},
   "writes": {"design": ["satin", "fill", "run", "manual"]}
-}"#;
+}"#);
 
 fn read(file: &Path) -> Result<Document, String> {
     read::read(&plugin_common::text(file)?)

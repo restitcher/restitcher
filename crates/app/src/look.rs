@@ -102,12 +102,15 @@ pub fn width(ui: &Ui, text: &str, size: f32, strong: bool) -> f32 {
 
 /// Makes a place pressable: with the mouse, and with Tab and Space. Returns the box to draw, which grows and shrinks a little, and how
 /// lively it is (0 to 1).
-fn press(ui: &mut Ui, rect: Rect, label: &str, selected: Option<bool>) -> (Response, Rect, f32) {
+fn press(ui: &mut Ui, rect: Rect, label: &str, selected: Option<(Role, bool)>) -> (Response, Rect, f32) {
     let r = ui.interact(rect, ui.scope_id().with(("press", label)), Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
     r.widget_info(|| match selected {
-        Some(on) => WidgetInfo::selected(Role::RadioButton, true, on, label),
+        Some((role, on)) => WidgetInfo::selected(role, true, on, label),
         None => WidgetInfo::labeled(Role::Button, true, label),
     });
+    if r.gained_focus() && !ui.clip_rect().contains_rect(rect) {
+        r.scroll_to_me(None); // Tab went to something further down
+    }
     let live = ui.ctx().animate_bool_with_time(r.id, r.hovered() || r.has_focus(), 0.14);
     let down = ui.ctx().animate_bool_with_time(r.id.with("down"), r.is_pointer_button_down_on(), 0.08);
     let lively = live * if r.has_focus() { 0.62 } else { 0.4 };
@@ -121,9 +124,27 @@ pub fn button(ui: &mut Ui, rect: Rect, label: &str, fill: Color32, size: f32) ->
     r.clicked()
 }
 
+/// Small and quiet: words that can be pressed.
+pub fn link(ui: &mut Ui, center: Pos2, label: &str, size: f32, behind: Color32) -> bool {
+    let rect = Rect::from_center_size(center, vec2(width(ui, label, size, false) + 28.0, size + 13.0));
+    let (r, rect, live) = press(ui, rect, label, None);
+    if live > 0.0 {
+        shape(ui, rect, rect.height() / 2.0, deeper(behind, live));
+    }
+    ui.painter().text(rect.center() + vec2(0.0, 0.5), Align2::CENTER_CENTER, label, font(size, false), mix(SOFT_INK, INK, live * 2.0));
+    r.clicked()
+}
+
 /// One of several choices. The chosen one has a stronger color and a tick.
 pub fn choice(ui: &mut Ui, rect: Rect, label: &str, fill: Color32, on: bool) -> bool {
-    let (r, rect, live) = press(ui, rect, label, Some(on));
+    pick(ui, rect, label, fill, on, Role::RadioButton)
+}
+/// The same where more than one can be chosen.
+pub fn several(ui: &mut Ui, rect: Rect, label: &str, fill: Color32, on: bool) -> bool {
+    pick(ui, rect, label, fill, on, Role::CheckBox)
+}
+fn pick(ui: &mut Ui, rect: Rect, label: &str, fill: Color32, on: bool, role: Role) -> bool {
+    let (r, rect, live) = press(ui, rect, label, Some((role, on)));
     let t = ui.ctx().animate_bool_with_time(r.id.with("on"), on, 0.16);
     shape(ui, rect, rect.height() / 2.0, deeper(fill, (t * 0.9).max(live)));
     let text = ui.painter().text(rect.center() + vec2(11.0 * t, 0.5), Align2::CENTER_CENTER, label, font(17.0, true), INK);
@@ -131,6 +152,38 @@ pub fn choice(ui: &mut Ui, rect: Rect, label: &str, fill: Color32, on: bool) -> 
         tick(ui, pos2(text.left() - 15.0, rect.center().y), 7.0 * t, 2.6, INK);
     }
     r.clicked()
+}
+
+/// Yes or no, with a round place for a tick in front of the words. `more` is what else there is to know.
+pub fn yes_no(ui: &mut Ui, rect: Rect, label: &str, more: &str, fill: Color32, on: bool) -> bool {
+    let (r, rect, live) = press(ui, rect, label, Some((Role::CheckBox, on)));
+    let t = ui.ctx().animate_bool_with_time(r.id.with("on"), on, 0.16);
+    shape(ui, rect, 26.0, deeper(fill, live));
+    let c = pos2(rect.left() + 32.0, rect.center().y);
+    ui.painter().circle_filled(c, 14.0, mix(mix(fill, SOFT_INK, 0.22), deeper(MINT, 0.9), t));
+    if t > 0.05 {
+        tick(ui, c, 6.5 * t, 2.8, INK);
+    }
+    let room = Rect::from_min_max(pos2(rect.left() + 58.0, rect.top()), rect.max - vec2(18.0, 0.0));
+    let title = ui.painter().layout(label.into(), font(17.0, true), INK, room.width());
+    let more = ui.painter().layout(more.into(), font(14.0, false), SOFT_INK, room.width());
+    let top = room.center().y - (title.size().y + more.size().y) / 2.0;
+    let below = top + title.size().y;
+    ui.painter().galley(pos2(room.left(), top), title, INK);
+    ui.painter().galley(pos2(room.left(), below), more, INK);
+    r.clicked()
+}
+
+/// A place to write. `label` is what a screen reader says. It grows with the text.
+pub fn field(ui: &mut Ui, label: &str, hint: &str, text: &mut String, rows: usize, most: usize) {
+    let back = ui.painter().add(Shape::Noop);
+    let wide = ui.available_width();
+    let edit = if rows > 1 { egui::TextEdit::multiline(text) } else { egui::TextEdit::singleline(text) };
+    let hint = egui::RichText::new(hint).font(font(16.0, false)).color(SOFT_INK);
+    let edit = edit.id_salt(label).hint_text(hint).font(font(16.0, false)).text_color(INK).desired_rows(rows).desired_width(wide).char_limit(most);
+    let r = ui.add(edit.frame(egui::Frame::NONE.inner_margin(egui::Margin::symmetric(18, 13)))).accessible_name(label);
+    let live = ui.ctx().animate_bool_with_time(r.id.with("live"), r.has_focus(), 0.14);
+    ui.painter().set(back, Shape::convex_polygon(smooth(r.rect, 23.0), mix(PAPER, BUTTER, live * 0.55), Stroke::NONE));
 }
 
 #[derive(Clone, Copy)]

@@ -11,6 +11,7 @@ INFO = {
     "contract": 1,
     "id": "dots",
     "name": "Dots (example)",
+    "version": "1.0",  # for people, when something goes wrong
     "extensions": [".dots"],
     "reads": {"design": ["run"]},
     "writes": {},  # empty = read-only

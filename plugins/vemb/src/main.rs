@@ -12,14 +12,15 @@ use plugin_common::Plugin;
 use std::path::Path;
 use std::process::ExitCode;
 
-const INFO: &str = r#"{
+const INFO: &str = concat!(r#"{
   "contract": 1,
+  "version": ""#, env!("CARGO_PKG_VERSION"), r#"",
   "id": "vemb",
   "name": "Bold Bobbin",
   "extensions": [".vemb"],
   "reads": {"design": ["satin", "fill", "run", "manual", "lettering"]},
   "writes": {"design": ["satin", "fill", "run", "manual"]}
-}"#;
+}"#);
 
 /// The file in the zip that has the design.
 const DOCUMENT: &str = "document.json";

@@ -33,12 +33,14 @@ If something goes wrong: a readable message on stderr and an exit code other tha
   "contract": 1,
   "id": "inkstitch",
   "name": "Ink/Stitch",
+  "version": "0.1.0",
   "extensions": [".svg"],
   "reads":  {"design": ["satin", "fill", "run"]},
   "writes": {"design": ["satin", "fill", "run"]}
 }
 ```
 
+- **Version** is your plugin's own one and can be left out. It is only for people: a problem report from the app says which one was used.
 - **Extensions** are the end of the file name, so a font that is always called `font.json` can say exactly that.
 - **Programs that share an extension:** say `"recognizes": true` if your plugin can tell its own files, and answer `recognizes FILE` with
   `true` or `false`. For reading, the core asks first. What nobody recognizes, and every new file, goes to the plugin that doesn't say this. A

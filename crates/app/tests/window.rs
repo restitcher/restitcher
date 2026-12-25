@@ -1,6 +1,9 @@
 //! Presses the real buttons, with the real plugins. Set RESTITCHER_PICTURES to a folder to get a picture of every screen.
 
-use eframe::egui::{vec2, Event, Key};
+#[path = "window/report.rs"]
+mod report;
+
+use eframe::egui::{vec2, Event, Key, Theme};
 use egui_kittest::{kittest::{NodeT, Queryable}, Harness};
 use restitcher_app::{App, Ask};
 #[cfg(unix)]
@@ -45,7 +48,7 @@ fn window_with(folder: Option<PathBuf>, file: Option<PathBuf>) -> (Window, Hands
         });
         h.0.pop()
     };
-    let w = Harness::builder().with_size(vec2(540.0, 600.0)).with_pixels_per_point(2.0).build_eframe(move |cc| App::new(&cc.egui_ctx, Box::new(ask), folder, file));
+    let w = Harness::builder().with_size(vec2(540.0, 600.0)).with_pixels_per_point(2.0).with_theme(Theme::Light).build_eframe(move |cc| App::new(&cc.egui_ctx, Box::new(ask), folder, file));
     (w, hands)
 }
 

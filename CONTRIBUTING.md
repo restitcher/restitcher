@@ -4,6 +4,8 @@ Bug reports, sample files you drew yourself, plugins and fixes are all welcome.
 
 ## Report a problem
 
+The easiest way is in the app: **Something look wrong?** next to your design. [What happens to a report](reports/README.md). Or open an issue here:
+
 Say which program the design came from, which one you took it to, and what came out wrong. Add the output of `restitcher inspect FILE` and,
 if you can, a small design **you made yourself** that shows it. Please don't post designs or fonts you bought, or a customer's file.
 

@@ -22,6 +22,9 @@ pub struct Info {
     pub contract: u32,
     pub id: String,
     pub name: String,
+    /// The plugin's own version, in any form it likes. Only for people: a problem report names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
     pub extensions: Vec<String>,
     /// It can tell its own files from others with the same extension: `recognizes FILE` answers true or false.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]

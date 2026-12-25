@@ -10,14 +10,15 @@ use plugin_common::Plugin;
 use std::path::Path;
 use std::process::ExitCode;
 
-const INFO: &str = r#"{
+const INFO: &str = concat!(r#"{
   "contract": 1,
+  "version": ""#, env!("CARGO_PKG_VERSION"), r#"",
   "id": "inkstitch",
   "name": "Ink/Stitch",
   "extensions": [".svg", "font.json", "font.json.xz"],
   "reads": {"design": ["satin", "fill", "run", "manual"], "font": ["satin", "fill", "run", "manual"]},
   "writes": {"design": ["satin", "fill", "run", "manual"], "font": ["satin", "fill", "run", "manual"]}
-}"#;
+}"#);
 
 fn is_font(file: &Path) -> bool {
     file.file_name().is_some_and(|n| n.to_string_lossy().contains(".json"))

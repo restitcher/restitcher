@@ -10,6 +10,8 @@ Afterwards it says what was changed or left out. The file you opened is never to
 
 **More formats:** drop a plugin on the same window and say yes. [Find plugins here](https://github.com/topics/restitcher-plugin).
 
+**Something look wrong?** Press that button in the app. It shows what it will send, and sends nothing until you say so. [What happens to a report](reports/README.md).
+
 **In a terminal:**
 
 ```
@@ -40,6 +42,7 @@ Other formats are added as [plugins](docs/PLUGINS.md), some of them in repositor
 - `crates/cli`: the `restitcher` command
 - `crates/app`: the window, on top of the same core
 - `crates/common`: what the plugins share
+- `reports`: the inbox for problem reports
 - `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb`: the plugins in the download, separate programs like all others
 
 Build and test: `cargo test --workspace`. Every change is tested on Linux and Windows, and every release on macOS too. Want to help? See [CONTRIBUTING.md](CONTRIBUTING.md).

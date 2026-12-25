@@ -1,0 +1,20 @@
+# See README.md in this folder. Nothing here is secret. The id of the storage is added when it is put online.
+name = "reports"
+main = "worker.js"
+compatibility_date = "2026-12-01"
+workers_dev = true
+preview_urls = false
+send_metrics = false
+
+[[kv_namespaces]]
+binding = "REPORTS"
+
+# For one sender: 3 reports in 60 seconds.
+[[ratelimits]]
+name = "SENDERS"
+namespace_id = "1"
+simple = { limit = 3, period = 60 }
+
+# No logs: they would hold the senders' addresses.
+[observability]
+enabled = false
