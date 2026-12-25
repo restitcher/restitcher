@@ -31,8 +31,8 @@ restitcher compare a.dst b.dst              does the converted design still sew 
 **Early days.** Working, read and write:
 
 - [Ink/Stitch](https://inkstitch.org): designs and fonts
-- [ZigZag](https://github.com/simpsoka/zigzag): designs
-- [Bold Bobbin](https://boldbobbin.com): designs (`.vemb`)
+- [ZigZag](https://github.com/simpsoka/zigzag): designs; fonts only as outlines (`.ttf`), because ZigZag makes the stitches itself
+- [Bold Bobbin](https://boldbobbin.com): designs (`.vemb`) and fonts (`.bbf`)
 
 Ink/Stitch and ZigZag both save SVG files; Restitcher can tell them apart. Name a new ZigZag file `NAME.zigzag.svg`, or say `--to zigzag`.
 Other formats are added as [plugins](docs/PLUGINS.md), some of them in repositories of their own; see the [plan](docs/PLAN.md).

@@ -66,6 +66,7 @@ Paths are SVG path data with absolute M, L, C, Z, one subpath each.
   a font can have pairs with the space itself (`" "`).
 - `layer` on an object: a word is sewn layer by layer, all of 0 before 1, so a word in three colors changes color twice instead of after every
   part of every letter. Only for fonts drawn for it; missing = 0.
+- `direction`: `rtl` for letters that run to the left, such as Hebrew. `left` and `right` in `kerning` are still first and second as typed.
 - `variant` for alternates, `from_height_mm` for a version made for larger sizes
 - `min_height_mm`, `max_height_mm`, `line_mm`, `space_mm`, `license`, `based_on`
 

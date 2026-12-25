@@ -35,39 +35,49 @@ pub fn set_text(source: &Document, text: &str, height_mm: Option<f64>) -> Result
     let longest = glyphs.keys().map(|c| c.chars().count()).max().unwrap_or(1);
     let mut shapes: Vec<Object> = vec![];
     let mut y = 0.0;
+    let leftward = font.direction == Some(Direction::Rtl);
     for line in text.split('\n') {
         let chars: Vec<char> = line.chars().collect();
-        let (mut x, mut previous, mut i) = (0.0, None::<&str>, 0);
+        // The letters in the order they are typed; nothing for a space.
+        let mut letters: Vec<(&str, Option<&Glyph>)> = vec![];
+        let mut i = 0;
         while i < chars.len() {
             // The longest match first, so ligatures win.
             let found = (1..=longest.min(chars.len() - i)).rev().find_map(|n| {
                 let part: String = chars[i..i + n].iter().collect();
                 glyphs.get_key_value(part.as_str()).map(|(c, g)| (n, *c, *g))
             });
-            let Some((n, name, glyph)) = found else {
-                previous = if chars[i].is_whitespace() {
-                    x += previous.and_then(|p| kerning.get(&(p, " "))).copied().unwrap_or(0.0);
-                    x += font.space_mm.unwrap_or(font.height_mm / 2.0) + font.letter_spacing_mm.unwrap_or(0.0);
-                    Some(" ")
-                } else {
-                    let text = format!("the font has no \"{}\"", chars[i]);
+            i += found.map_or(1, |f| f.0);
+            match found {
+                Some((_, name, glyph)) => letters.push((name, Some(glyph))),
+                None if chars[i - 1].is_whitespace() => letters.push((" ", None)),
+                None => {
+                    let text = format!("the font has no \"{}\"", chars[i - 1]);
                     doc.warnings.push(Warning::new("letter-missing", Severity::Lost, None, text));
-                    None
-                };
-                i += 1;
-                continue;
-            };
-            x += previous.and_then(|p| kerning.get(&(p, name))).copied().unwrap_or(0.0);
-            for o in &glyph.objects {
-                let mut o = o.clone();
-                o.id = format!("{}-{}", shapes.len() + 1, o.id);
-                o.group = Some(name.to_string());
-                move_object(&mut o, k, [x * k, y * k])?;
-                shapes.push(o);
+                    letters.push(("", None));
+                }
             }
-            x += glyph.advance_mm + font.letter_spacing_mm.unwrap_or(0.0);
-            previous = Some(name);
-            i += n;
+        }
+        if leftward {
+            turn(&mut letters);
+        }
+        let (mut x, mut previous) = (0.0, None::<&str>);
+        for (name, glyph) in letters {
+            let typed = |p| if leftward && !(onward(p) && onward(name)) { (name, p) } else { (p, name) };
+            x += previous.and_then(|p| kerning.get(&typed(p))).copied().unwrap_or(0.0);
+            if let Some(glyph) = glyph {
+                for o in &glyph.objects {
+                    let mut o = o.clone();
+                    o.id = format!("{}-{}", shapes.len() + 1, o.id);
+                    o.group = Some(name.to_string());
+                    move_object(&mut o, k, [x * k, y * k])?;
+                    shapes.push(o);
+                }
+            }
+            if !name.is_empty() {
+                x += glyph.map_or(font.space_mm.unwrap_or(font.height_mm / 2.0), |g| g.advance_mm) + font.letter_spacing_mm.unwrap_or(0.0);
+            }
+            previous = Some(name).filter(|n| !n.is_empty());
         }
         y += font.line_mm.unwrap_or(font.height_mm * 1.5);
     }
@@ -82,6 +92,22 @@ pub fn set_text(source: &Document, text: &str, height_mm: Option<f64>) -> Result
         ..Default::default()
     }]);
     Ok(doc)
+}
+
+/// Does it run to the right, also in a text that runs to the left? Numbers and Latin letters do.
+fn onward(name: &str) -> bool {
+    let first = name.chars().next();
+    first.is_some_and(|c| c.is_numeric() || c.is_alphabetic() && !matches!(c, '\u{590}'..='\u{8FF}' | '\u{FB1D}'..='\u{FDFF}' | '\u{FE70}'..='\u{FEFF}'))
+}
+
+/// From the order they are typed to the order they stand in, for a text that runs to the left.
+fn turn(letters: &mut [(&str, Option<&Glyph>)]) {
+    letters.reverse();
+    for word in letters.chunk_by_mut(|a, b| onward(a.0) && onward(b.0)) {
+        if word.len() > 1 {
+            word.reverse();
+        }
+    }
 }
 
 /// Shapes and widths grow with the letters; densities, stitch lengths and insets stay as they are.
@@ -155,6 +181,23 @@ mod tests {
         assert_eq!(starts("A VfiA", None), ["1,0", "14,0", "21,0", "30,0"]); // no kerning across the space
         assert_eq!(starts("AV", Some(20.0)), ["2,0", "14,0"]);
         assert_eq!(starts("A\nA", None), ["1,0", "1,15"]);
+    }
+
+    #[test]
+    fn hebrew_runs_to_the_left_and_its_numbers_to_the_right() {
+        let mut f = font();
+        let set = f.font.as_mut().unwrap();
+        set.direction = Some(Direction::Rtl);
+        for (g, c) in set.glyphs.iter_mut().zip(["א", "ב", "1", "2"]) {
+            g.char = c.into();
+        }
+        set.kerning = vec![Kern { left: "א".into(), right: "ב".into(), mm: -2.0 }];
+        let doc = set_text(&f, "אב 12", None).unwrap();
+        let all: Vec<(String, String)> = doc.objects.unwrap()[0].objects.clone().unwrap().into_iter().map(|o| (o.group.unwrap(), o.path.unwrap())).collect();
+        // Widths: "1" 9, "2" 4, space 5, "ב" 7, "א" 8, and 2 less between the last two.
+        let at = |x: f64| format!("M {x},0 L {x},-10");
+        let expected = [("1", 1.0), ("2", 10.0), ("ב", 19.0), ("א", 24.0)].map(|(c, x)| (c.to_string(), at(x)));
+        assert_eq!(all, expected);
     }
 
     #[test]
