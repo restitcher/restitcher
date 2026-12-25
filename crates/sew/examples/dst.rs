@@ -39,7 +39,8 @@ fn main() {
             let long = (to[0] - at[0]).abs().max((to[1] - at[1]).abs());
             let mut steps = ((long + 120) / 121).max(1);
             if n.how == How::Cut {
-                steps = steps.max(3) + 1;
+                // More jumps than the distance needs mean that the thread is cut.
+                steps = (f64::from(to[0] - at[0]).hypot(f64::from(to[1] - at[1])) / 121.0).ceil().max(3.0) as i32 + 1;
             }
             for k in 1..=steps {
                 let next = [0, 1].map(|i| at[i] + (to[i] - at[i]) / (steps - k + 1));

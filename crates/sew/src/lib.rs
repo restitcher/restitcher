@@ -16,6 +16,8 @@ mod satin;
 use embroidery_intent::{After, Area, Document, Object, ObjectKind, Point, Rows, Severity, Size, Stitch, Underlay, UnderlayKind, Underlays, Warning};
 use line::{far, first_line, follow, resample};
 use plugin_common::column::column;
+use plugin_common::geometry::inside;
+use plugin_common::overlap::{ground, Shapes};
 
 /// A thread longer than this between two shapes shows, so it is cut.
 const LOOSE: f64 = 1.0;
@@ -69,10 +71,11 @@ pub fn sew(doc: &Document) -> Sewn<'_> {
     let mut list: Vec<(&Object, Option<After>)> = vec![];
     flat(doc.objects.as_deref().unwrap_or_default(), None, &mut list);
     let mut after: Option<(After, &Object)> = None;
-    for (o, then) in list {
+    for (i, &(o, then)) in list.iter().enumerate() {
+        let next = list.get(i + 1).filter(|n| n.0.thread == o.thread && !matches!(then, Some(After::Trim | After::Stop))).and_then(|n| start_of(n.0));
         let last = all.parts.last().and_then(|p| p.needles.last()).map(|n| n.at);
         let mut thread = Thread::default();
-        let worked = object(o, last, &mut thread, &mut all.warnings);
+        let worked = object(o, [last, next], &mut thread, &mut all.warnings);
         if !worked || thread.needles.is_empty() {
             all.warnings.push(Warning::new("not-sewn", Severity::Lost, Some(&o.id), "its shape is empty or broken, so there are no stitches for it"));
             continue;
@@ -84,7 +87,7 @@ pub fn sew(doc: &Document) -> Sewn<'_> {
             (Some((After::Trim | After::Stop, _)), _) => How::Cut,
             (Some((After::Jump, _)), _) => How::Jump,
             (Some((After::Sew, _)), Some(_)) => How::Sew,
-            (Some((After::Auto, _)), Some(p)) if far(p, start) <= LOOSE => How::Sew,
+            (Some((After::Auto, before)), Some(p)) if far(p, start) <= LOOSE || is_hidden([p, start], [before, o]) => How::Sew,
             _ => How::Cut,
         };
         needles[0].how = how;
@@ -112,6 +115,27 @@ fn flat<'a>(objects: &'a [Object], after: Option<Option<After>>, out: &mut Vec<(
             _ => out.push((o, then)),
         }
     }
+}
+
+/// Where it wants to start, if it doesn't matter where it comes from.
+fn start_of(o: &Object) -> Option<Point> {
+    let start = |d: &String| first_line(d).map(|l| l.0[0]);
+    let rails = || o.rails.as_ref().and_then(|r| Some(line::mix(start(&r[0])?, start(&r[1])?, 0.5)));
+    o.entry.or_else(rails).or_else(|| o.path.as_ref().or(o.center.as_ref()).and_then(start)).or(o.points.first().copied())
+}
+
+/// Whether a thread between two objects lies on what they sew; a little may look out.
+fn is_hidden(way: [Point; 2], objects: [&Object; 2]) -> bool {
+    const MOST_HIDDEN: f64 = 25.0;
+    let long = far(way[0], way[1]);
+    if long > MOST_HIDDEN {
+        return false;
+    }
+    let shapes: Shapes = objects.iter().flat_map(|o| ground(o)).collect();
+    let on = |p: Point| shapes.iter().any(|s| s.iter().filter(|r| !r.is_empty()).filter(|r| inside(&[r.as_slice(), &r[..1]].concat(), p)).count() % 2 == 1);
+    let n = (long / 0.2).ceil() as usize;
+    let open = (0..=n).filter(|i| !on(line::mix(way[0], way[1], *i as f64 / n as f64))).count();
+    open as f64 * 0.2 <= LOOSE
 }
 
 /// Needle points while they are being made.
@@ -200,7 +224,7 @@ fn sound(points: &[Point]) -> bool {
 }
 
 /// false: there is nothing that can be sewn.
-fn object(o: &Object, from: Option<Point>, thread: &mut Thread, warnings: &mut Vec<Warning>) -> bool {
+fn object(o: &Object, [from, next]: [Option<Point>; 2], thread: &mut Thread, warnings: &mut Vec<Warning>) -> bool {
     let plain = Stitch::default();
     let s = o.stitch.as_ref().unwrap_or(&plain);
     let mut warn = |code: &str, severity, text: &str| warnings.push(Warning::new(code, severity, Some(&o.id), text));
@@ -235,7 +259,7 @@ fn object(o: &Object, from: Option<Point>, thread: &mut Thread, warnings: &mut V
             if under.iter().any(|u| u.kind == UnderlayKind::Rows) {
                 warn("underlay-left-out", Severity::Lost, "a satin has no underlay in rows");
             }
-            satin::satin(column, s, &under, [o.entry, o.exit], thread);
+            satin::satin(column, s, &under, [o.entry, o.exit], [from.or(o.entry), o.exit.or(next)], thread);
             true
         }
         ObjectKind::Fill => {

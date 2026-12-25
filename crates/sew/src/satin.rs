@@ -190,15 +190,21 @@ impl Top<'_> {
         [mix(a, b, -u / wide), mix(b, a, -v / wide)]
     }
 
-    fn sew(&self, c: &Column, from: f64, to: f64, thread: &mut Thread) {
+    /// `ends`: where it comes from and where it goes on to. It starts and stops on the sides next to them.
+    fn sew(&self, c: &Column, [from, to]: [f64; 2], ends: [Option<Point>; 2], thread: &mut Thread) {
         let long = to - from;
         let n = (long / self.spacing).round().clamp(1.0, MOST as f64) as usize;
+        let nearer = |p: Point, r: [Point; 2]| usize::from(far(p, r[1]) < far(p, r[0]));
+        let first = ends[0].map_or(0, |p| nearer(p, c.at(from)));
+        let last = ends[1].map_or(first, |p| nearer(p, c.at(to)));
         let parallel = self.set.pattern.as_deref() == Some(PARALLEL);
         // Where the needle goes down: which side, and how far on the way.
         let points: Vec<(usize, f64)> = if parallel {
-            (0..=n).flat_map(|k| [(k % 2, k), (1 - k % 2, k)]).map(|(side, k)| (side, from + long * k as f64 / n as f64)).collect()
+            (0..=n).flat_map(|k| [(k % 2, k), (1 - k % 2, k)]).map(|(side, k)| ((side + first) % 2, from + long * k as f64 / n as f64)).collect()
         } else {
-            (0..=2 * n).map(|k| (k % 2, from + long * k as f64 / (2 * n) as f64)).collect()
+            // Straight across at both ends, so they are covered from corner to corner.
+            let n = 2 * n + usize::from(first != last);
+            (0..=n + 2).map(|k| ((k + first) % 2, from + long * k.saturating_sub(1).min(n) as f64 / n as f64)).collect()
         };
         let mut last: [Option<(Point, bool)>; 2] = [None; 2];
         let mut before: Option<(Point, usize)> = None;
@@ -233,7 +239,7 @@ impl Top<'_> {
     }
 }
 
-pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Option<Point>; 2], thread: &mut Thread) {
+pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Option<Point>; 2], ends: [Option<Point>; 2], thread: &mut Thread) {
     const HIDDEN: f64 = 2.5;
     let top = Top {
         set: s,
@@ -285,13 +291,18 @@ pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
         thread.sew(&back);
     }
     for u in under.iter().filter(|u| u.kind == UnderlayKind::Zigzag) {
-        // There and back, so that it ends where it began.
         let mut inner = c.narrower(u.inset_mm.unwrap_or(0.4).max(0.0));
         let plain = Stitch::default();
         let zigzag = Top { set: &plain, spacing: value(&u.spacing_mm, 3.0, 0.3), split: u.length_mm.unwrap_or(LONGEST).clamp(1.0, LONGEST), inset: 0.0 };
-        for _ in 0..2 {
-            zigzag.sew(&inner, 0.0, inner.full(), thread);
+        // Most often there and back, so that it ends where it began.
+        let times = u.repeats.unwrap_or(2).clamp(1, 20);
+        for _ in 0..times {
+            zigzag.sew(&inner, [0.0, inner.full()], [thread.at(), None], thread);
             inner.reverse();
+        }
+        if times % 2 == 1 && !c.ring {
+            c.reverse();
+            end = 1.0 - end;
         }
     }
     if !c.ring && end < END {
@@ -305,12 +316,12 @@ pub fn satin(mut c: Column, s: &Stitch, under: &[Underlay], [entry, exit]: [Opti
     let push = s.push_mm.unwrap_or(0.0).clamp(0.0, full * 0.4);
     let (first, last) = if c.ring { (0.0, full) } else { (push, full - push) };
     if c.ring || end > 1.0 - END {
-        top.sew(&c, first, last, thread);
+        top.sew(&c, [first, last], [thread.at().or(ends[0]), ends[1]], thread);
         return;
     }
     // It ends on the way: up to there, under the rest to the other end, and back.
-    top.sew(&c, first, (end * full).max(first + 0.1), thread);
+    top.sew(&c, [first, (end * full).max(first + 0.1)], [thread.at().or(ends[0]), None], thread);
     thread.sew(&c.middle(end, 1.0, HIDDEN));
     c.reverse();
-    top.sew(&c, first, ((1.0 - end) * full).max(first + 0.1), thread);
+    top.sew(&c, [first, ((1.0 - end) * full).max(first + 0.1)], [thread.at(), ends[1]], thread);
 }
