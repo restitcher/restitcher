@@ -20,6 +20,10 @@ const INFO: &str = "font.json";
 /// The letter size the program offers first. Shapes in the document are this large.
 const SIZE: f64 = 20.0;
 /// Who may do what with the font; and what it was called. All of it stays with the font.
+/// Who made the file, in one of ours.
+const TOOL: &str = "Restitcher";
+/// How licenses begin that let everyone pass a font on.
+const FREE: [&str; 7] = ["ofl", "sil open font license", "sil ofl", "open font license", "cc0", "public domain", "apache"];
 const KEPT: [&str; 4] = ["license", "provenance", "style", "version"];
 
 fn parsed(bytes: &[u8], name: &str) -> Result<Value, String> {
@@ -111,7 +115,12 @@ pub fn read(bytes: &[u8]) -> Result<Document, String> {
         _ => 0,
     };
     if license["redistributable"] == false || embedding == 2 {
-        let text = "its maker doesn't allow passing this font on; that goes for every copy of it, also in another format";
+        // What we wrote ourselves for a license we don't know isn't something its maker said.
+        let text = if embedding != 2 && info["provenance"]["tool"] == TOOL {
+            "nothing in the file says that this font may be passed on; ask its maker first"
+        } else {
+            "its maker doesn't allow passing this font on; that goes for every copy of it, also in another format"
+        };
         doc.warnings.push(Warning::new("font-license", Severity::Info, None, text));
     }
     let mut kept: Map<String, Value> = KEPT.iter().filter_map(|k| Some((k.to_string(), info.get(*k)?.clone()))).collect();
@@ -301,7 +310,7 @@ pub fn write(doc: &Document) -> Result<(Vec<u8>, Vec<Warning>), String> {
         warnings.push(Warning::new("colors-left-out", Severity::Lost, None, text));
     }
     let unknown = json!({"id": font.license.as_deref().unwrap_or("unknown"), "sourceAttribution": font.based_on.as_deref().unwrap_or_default(),
-        "digitizer": "", "redistributable": false});
+        "digitizer": "", "redistributable": font.license.as_deref().is_some_and(may_be_passed_on)});
     let plain: String = font.name.chars().filter(|c| c.is_ascii_alphanumeric()).collect();
     let info = json!({
         "kind": "bbf", "formatVersion": "1.0.0", "version": kept.get("version").cloned().unwrap_or("1.0.0".into()), "family": font.name,
@@ -309,7 +318,7 @@ pub fn write(doc: &Document) -> Result<(Vec<u8>, Vec<Warning>), String> {
         "postscriptName": format!("{}-Regular", if plain.is_empty() { "Font" } else { &plain }),
         "unitsPerEm": units, "faceIndex": 0, "source": "source.ttf", "instances": versions,
         "license": kept.get("license").cloned().unwrap_or(unknown),
-        "provenance": kept.get("provenance").cloned().unwrap_or(json!({"tool": "Restitcher", "notes": "converted from another program's font"})),
+        "provenance": kept.get("provenance").cloned().unwrap_or(json!({"tool": TOOL, "notes": "converted from another program's font"})),
     });
     let mut all = vec![(INFO.to_string(), info.to_string().into_bytes()), ("source.ttf".into(), made.data)];
     all.append(&mut files);
@@ -339,4 +348,10 @@ fn scale(new: &mut Value, k: f64) {
             go(p, k);
         }
     }
+}
+
+/// Only what is certainly free; for anything else the file says no.
+fn may_be_passed_on(license: &str) -> bool {
+    let license = license.trim().to_lowercase();
+    FREE.iter().any(|free| license.starts_with(free))
 }

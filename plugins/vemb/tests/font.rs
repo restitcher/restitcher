@@ -62,7 +62,7 @@ fn letters_widths_sizes_and_pairs_come_back() {
     let d = tempfile::tempdir().unwrap();
     let (file, _) = saved(&font(), d.path());
     let doc = plugin().read(&file).unwrap();
-    assert_eq!(codes(&doc.warnings), ["font-license"]);
+    assert_eq!(codes(&doc.warnings), Vec::<&str>::new());
     let f = doc.font.as_ref().unwrap();
     let near = |a: Option<f64>, b: f64| assert!((a.unwrap() - b).abs() < 0.02, "{a:?} is not {b}");
     assert_eq!((f.name.as_str(), f.license.as_deref(), f.direction), ("Blocks", Some("CC0-1.0"), None));
@@ -111,6 +111,24 @@ fn the_license_stays_with_the_font() {
     let again = std::fs::read(saved(&doc, d.path()).0).unwrap();
     let info: Value = serde_json::from_slice(&zip::entry(&again, "font.json").unwrap()).unwrap();
     assert_eq!(info["license"], license);
+}
+
+#[test]
+fn an_unknown_license_is_not_a_no_from_its_maker() {
+    for (license, free) in [("SIL Open Font License v1.1", true), ("OFL-1.1", true), ("Personal use only", false), ("Not under the OFL", false)] {
+        let mut doc = font();
+        doc.font.as_mut().unwrap().license = Some(license.into());
+        let d = tempfile::tempdir().unwrap();
+        let (file, _) = saved(&doc, d.path());
+        let info: Value = serde_json::from_slice(&zip::entry(&std::fs::read(&file).unwrap(), "font.json").unwrap()).unwrap();
+        assert_eq!(info["license"]["redistributable"], free, "{license}");
+        let said: Vec<String> = plugin().read(&file).unwrap().warnings.iter().map(|w| w.message.clone()).collect();
+        assert_eq!(said.is_empty(), free, "{license}: {said:?}");
+        assert!(said.iter().all(|t| t.contains("ask its maker")), "{said:?}");
+        let file = changed(&file, "font.json", |v| v["provenance"]["tool"] = "Another program".into());
+        let said = plugin().read(&file).unwrap().warnings;
+        assert!(free || said[0].message.contains("doesn't allow"), "{said:?}");
+    }
 }
 
 #[test]
