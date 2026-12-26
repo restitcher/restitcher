@@ -11,6 +11,11 @@ use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
+/// Where the app is and where it leaves its note. On a Mac it is in a bundle, as in the download.
+const HERE: &str = if cfg!(target_os = "macos") { "here/Restitcher.app/Contents/MacOS" } else { "here" };
+/// So that the Mac can start it.
+const PLIST: &str = r#"<?xml version="1.0" encoding="UTF-8"?><plist version="1.0"><dict><key>CFBundleExecutable</key><string>restitcher-app</string><key>CFBundleIdentifier</key><string>io.github.restitcher.test</string><key>CFBundlePackageType</key><string>APPL</string></dict></plist>"#;
+
 type Files = Arc<Mutex<BTreeMap<String, Vec<u8>>>>;
 
 struct World {
@@ -43,7 +48,7 @@ fn plugin(version: &str) -> String {
 
 fn world() -> World {
     let d = tempfile::tempdir().unwrap();
-    write(&d.path().join("here/restitcher-app"), app("0.0.1").as_bytes());
+    write(&d.path().join(HERE).join("restitcher-app"), app("0.0.1").as_bytes());
     write(&d.path().join("plugins/restitcher-plugin-abc"), plugin("0.1.0").as_bytes());
     let door = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = format!("http://{}/", door.local_addr().unwrap());
@@ -90,7 +95,11 @@ impl World {
         });
         let filling: Vec<u8> = noise.take(1_500_000).collect(); // so that packing doesn't make it small
         let bin = [("x/restitcher-app".to_string(), app(app_version).into_bytes()), ("x/restitcher-plugin-own".into(), plugin("9.9.9").into_bytes()), ("x/more".into(), filling)];
-        let mac = [("x/Restitcher.app/Contents/MacOS/restitcher-app".to_string(), app(app_version).into_bytes())];
+        let mac = [
+            ("x/Restitcher.app/Contents/Info.plist".to_string(), PLIST.into()),
+            ("x/Restitcher.app/Contents/MacOS/restitcher-app".into(), app(app_version).into_bytes()),
+            ("x/more".into(), bin[2].1.clone()),
+        ];
         let zip = plugin_common::zip::pack_all(if cfg!(target_os = "macos") { &mac } else { &bin });
         let list = serde_json::json!({
             "format": format, "date": "2026-12-26",
@@ -108,7 +117,7 @@ impl World {
     fn window(&self) -> Window {
         let plugins = self.d.path().join("plugins");
         let (mut w, _) = window_with(Some(plugins.clone()), None);
-        let place = Place { app: self.d.path().canonicalize().unwrap().join("here/restitcher-app"), plugins: Some(plugins) };
+        let place = Place { app: self.d.path().canonicalize().unwrap().join(HERE).join("restitcher-app"), plugins: Some(plugins) };
         let updates = Updates::new(self.source.clone(), place, Some(self.memory()));
         let empty = App::new(&w.ctx, Box::new(|_, _| None), None, None);
         let app = std::mem::replace(w.state_mut(), empty);
@@ -147,7 +156,7 @@ fn one_tap_brings_the_new_app_and_its_plugins() {
     world.hold.store(false, Relaxed);
     until(&mut w, "Restitcher 9.0.0 is ready");
     picture(&mut w, "u3-ready");
-    let started = world.d.path().join("here/started");
+    let started = world.d.path().join(HERE).join("started");
     assert!(!started.exists());
     press(&mut w, "Restart");
     let start = Instant::now();
@@ -239,7 +248,7 @@ fn trouble_is_said_only_if_someone_asked() {
     std::thread::sleep(Duration::from_millis(500));
     away.run_steps(20);
     assert!(away.query_by_label("Update").is_some());
-    assert!(std::fs::read_to_string(world.d.path().join("here/restitcher-app")).unwrap().contains("0.0.1"));
+    assert!(std::fs::read_to_string(world.d.path().join(HERE).join("restitcher-app")).unwrap().contains("0.0.1"));
 
     world.publish("9.0.0", "0.1.0", 2);
     press(&mut away, &formats);
