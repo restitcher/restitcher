@@ -151,7 +151,7 @@ impl Element<'_> {
         self.guides = self.set.remove(GUIDES);
         let whole = self.set.remove(WHOLE).filter(|_| self.cuts);
         for other in o.ext.keys().filter(|k| *k != "zigzag") {
-            self.warn("settings-left-out", Severity::Lost, format!("settings only {other} knows"));
+            self.warn("settings-left-out", Severity::Lost, plugin_common::only(other));
         }
         let s = o.stitch.clone().unwrap_or_default();
         let look = match o.kind {

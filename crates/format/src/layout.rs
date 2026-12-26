@@ -111,7 +111,7 @@ fn turn(letters: &mut [(&str, Option<&Glyph>)]) {
 }
 
 /// Shapes and widths grow with the letters; densities, stitch lengths and insets stay as they are.
-fn move_object(o: &mut Object, k: f64, by: Point) -> Result<(), String> {
+pub(crate) fn move_object(o: &mut Object, k: f64, by: Point) -> Result<(), String> {
     let r = |v: f64| (v * 1e4).round() / 1e4 + 0.0;
     let point = |p: Point| [r(p[0] * k + by[0]), r(p[1] * k + by[1])];
     let path = |d: &mut String| -> Result<(), String> {

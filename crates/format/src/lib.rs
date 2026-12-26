@@ -320,6 +320,11 @@ impl Document {
         }
     }
 
+    /// The whole design to another place. For writers whose program expects it somewhere, such as in the middle of its hoop.
+    pub fn shift(&mut self, by: Point) -> Result<(), String> {
+        self.objects.iter_mut().flatten().try_for_each(|o| layout::move_object(o, 1.0, by))
+    }
+
     /// Every object, also the ones inside lettering, motifs and glyphs.
     pub fn walk(&self) -> Vec<&Object> {
         fn add<'a>(list: &'a [Object], out: &mut Vec<&'a Object>) {

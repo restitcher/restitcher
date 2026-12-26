@@ -127,8 +127,9 @@ fn both_sides_get_the_same_points() {
     let sides = root["log"][0]["payload"]["shape"]["contours"].as_array().unwrap();
     let points: Vec<Vec<[f64; 2]>> = sides.iter().map(|c| c["points"].as_array().unwrap().iter().map(|p| ["x", "y"].map(|k| p[k].as_f64().unwrap())).collect()).collect();
     assert_eq!(points[0].len(), points[1].len());
-    let at = points[1].iter().position(|p| *p == [6.0, -5.0]).expect("the line across");
-    assert_eq!(points[0][at], [0.0, -4.0]);
+    // The line from 0,4 to 6,5, with y up and the middle of the satin (3.5,10) at 0,0.
+    let at = points[1].iter().position(|p| *p == [2.5, 5.0]).expect("the line across");
+    assert_eq!(points[0][at], [-3.5, 6.0]);
 }
 
 /// It measures the spacing along every tooth of a jagged side.
@@ -219,4 +220,27 @@ fn nothing_changes_on_the_way_back() {
     assert_eq!(out.failed, Vec::<String>::new());
     let doc = plugin().read(&sample(d.path())).unwrap();
     assert_eq!((ids(&doc), codes(&doc.warnings)), (vec!["plate", "stem", "leaf"], vec![]));
+}
+
+#[test]
+fn a_design_from_elsewhere_lies_in_the_middle_of_the_hoop() {
+    let middle = |root: &Value| {
+        let all: Vec<Vec<f64>> = root["log"].as_array().unwrap().iter().filter_map(|e| serde_json::from_value(e["payload"]["bounding_box"].clone()).ok()).collect();
+        let edge = |i: usize, f: fn(f64, f64) -> f64| all.iter().map(|b| b[i]).reduce(f).unwrap();
+        [(edge(0, f64::min) + edge(2, f64::max)) / 2.0, (edge(1, f64::min) + edge(3, f64::max)) / 2.0]
+    };
+    let mut doc = read(&[square("a", 40.0), square("b", 61.04)]);
+    let own = write(&doc).0;
+    assert!((middle(&own)[0] - 54.52).abs() < 0.01, "its own designs stay in their place: {:?}", middle(&own));
+    for format in ["inkstitch-svg", "vemb-font"] {
+        doc.source.format = format.into();
+        let moved = write(&doc).0;
+        assert!(middle(&moved).iter().all(|v| v.abs() <= 0.051), "{format}: {:?}", middle(&moved));
+        // Moved as a whole, and not turned: the same distance, size and angle.
+        let of = |root: &Value, i: usize, k: usize| root["log"][i]["payload"]["bounding_box"][k].as_f64().unwrap();
+        for k in 0..4 {
+            assert!(((of(&own, 1, k) - of(&own, 0, k)) - (of(&moved, 1, k) - of(&moved, 0, k))).abs() < 1e-3);
+        }
+        assert_eq!(moved["log"][0]["payload"]["fillParams"]["angle"], own["log"][0]["payload"]["fillParams"]["angle"]);
+    }
 }

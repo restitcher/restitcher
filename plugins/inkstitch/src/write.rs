@@ -245,7 +245,7 @@ impl Element<'_> {
             self.set.insert(k.clone(), v.as_str().map_or_else(|| v.to_string(), str::to_string));
         }
         for other in o.ext.keys().filter(|k| *k != "inkstitch") {
-            self.warn("settings-left-out", Severity::Lost, format!("settings only {other} knows"));
+            self.warn("settings-left-out", Severity::Lost, plugin_common::only(other));
         }
         let mut style = "fill:none;stroke:COLOR;stroke-width:0.3";
         match (o.kind, &o.outline) {

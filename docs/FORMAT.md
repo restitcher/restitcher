@@ -5,7 +5,8 @@ Schema: `crates/format/schema/embroidery-intent-v1.schema.json`. Example: `tests
 
 ## Rules every reader and writer follows
 
-1. **Units.** Millimetres and degrees. x right, y **down**. The origin can be anywhere; don't move the design.
+1. **Units.** Millimetres and degrees. x right, y **down**. The origin can be anywhere, and a reader doesn't move the design. A writer whose program
+   has the hoop around 0,0 puts the middle of the design there.
 2. **Write the defaults out.** Programs have different defaults, so a reader stores the value that would be used, not "missing".
    Missing means the reader doesn't know.
 3. **Automatic stays automatic.** `{"auto": true, "value": 0.41, "scale": 0.9}`: `value` is what the source program came to, `scale` its

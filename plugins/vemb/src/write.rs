@@ -40,7 +40,27 @@ struct Writer<'a> {
     own: bool,
 }
 
+/// The middle of the hoop is at 0,0 here. Other programs count from a corner of the page, and then the design would be beside the hoop.
+/// Moved by whole tenths of a millimetre.
+fn centered(doc: &Document) -> Result<Document, String> {
+    let mut doc = doc.clone();
+    let mut all: Vec<Point> = vec![];
+    for o in doc.walk() {
+        let areas = o.areas.iter().chain(&o.outline).map(|a| &a.outline);
+        for d in areas.chain(o.rails.iter().flatten()).chain(&o.center).chain(&o.path) {
+            all.extend(paths(d)?.iter().flat_map(Path::points));
+        }
+        all.extend(&o.points);
+    }
+    let edge = |i: usize, f: fn(f64, f64) -> f64| all.iter().map(|p| p[i]).reduce(f).unwrap_or(0.0);
+    doc.shift([0, 1].map(|i| -((edge(i, f64::min) + edge(i, f64::max)) * 5.0).round() / 10.0))?;
+    Ok(doc)
+}
+
 pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
+    // Its own designs stay where they were put; words from its fonts were put nowhere yet.
+    let moved = if doc.source.format == "vemb" { None } else { Some(centered(doc)?) };
+    let doc = moved.as_ref().unwrap_or(doc);
     let objects: Vec<&Object> = doc.objects.iter().flatten().collect();
     let none = Object::default();
     let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: &none, kept: doc.ext.get("vemb"), own: doc.source.format.starts_with("vemb") };
@@ -219,7 +239,7 @@ impl Writer<'_> {
     fn build(&mut self, new: &mut Value) -> Result<&'static str, String> {
         let o = self.object;
         for other in o.ext.keys().filter(|k| *k != "vemb") {
-            self.warn("settings-left-out", Severity::Lost, format!("settings only {other} knows"));
+            self.warn("settings-left-out", Severity::Lost, plugin_common::only(other));
         }
         if o.kind == ObjectKind::Manual {
             let flat: Vec<f64> = o.points.iter().flat_map(|p| [round(p[0]), round(-p[1]), 1.0]).collect();
@@ -362,8 +382,14 @@ impl Writer<'_> {
         let own: &[f64] = if rows.len() > 1 { &[45.0, 135.0] } else { &[90.0] };
         let fits = |a: f64| own.iter().any(|o| ((a - angle - o + 90.0).rem_euclid(180.0) - 90.0).abs() < 1.0);
         let turned = rows.iter().filter_map(|u| u.angle_deg).any(|a| !fits(a));
-        if turned || rows.len() > 2 || edge.len() > 1 || edge.iter().any(|u| u.inset_mm.is_some()) {
-            self.warn("underlay-changed", Severity::Changed, "the angle of the underlay, its distance from the edge or the number of layers");
+        let what = [
+            (turned, "its angle"),
+            (rows.len() > 2 || edge.len() > 1, "the number of layers"),
+            (edge.iter().any(|u| u.inset_mm.is_some()), "how far its run along the edge is from the edge"),
+        ];
+        let what: Vec<&str> = what.into_iter().filter(|w| w.0).map(|w| w.1).collect();
+        if !what.is_empty() {
+            self.warn("underlay-changed", Severity::Changed, format!("only the underlay: {}. The stitches on top stay as they were", what.join(", ")));
         }
         if let Some(u) = rows.first() {
             self.size(set, "fillUnderlayRowSpacing", "underlay spacing", u.spacing_mm.as_ref().and_then(Size::value), 0.05);

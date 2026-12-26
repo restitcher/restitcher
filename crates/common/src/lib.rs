@@ -1,4 +1,4 @@
-//! What the plugins in this project share. No embroidery program is known here.
+//! What the plugins in this project share. No embroidery program is known here, except by name.
 
 pub mod column;
 pub mod files;
@@ -14,6 +14,17 @@ use embroidery_intent::{Document, Warning};
 use std::io::Read as _;
 use std::path::Path;
 use std::process::ExitCode;
+
+/// Settings that stay behind. Said for people, who know a program by its name and not by the one in a file.
+pub fn only(ext: &str) -> String {
+    let name = match ext {
+        "inkstitch" => "Ink/Stitch",
+        "zigzag" => "ZigZag",
+        "vemb" => "Bold Bobbin",
+        _ => "the program it comes from",
+    };
+    format!("a few extra settings that only {name} has")
+}
 
 type Read = fn(&Path) -> Result<Document, String>;
 type Write = fn(&Document, &Path) -> Result<Vec<Warning>, String>;
