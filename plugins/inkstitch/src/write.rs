@@ -376,7 +376,14 @@ impl Element<'_> {
         self.put("push_compensation_mm", s.push_mm);
         self.put("short_stitch_inset", s.short_stitch_inset.map(|v| v * 100.0));
         self.pull(s);
-        for u in under {
+        // Ink/Stitch sews a zigzag there and back. One that is only sewn once gets half the stitches each way. The way there does what a
+        // center line before it did: otherwise there would be twice as much underlay.
+        let once = |u: &&Underlay, kind| u.kind == kind && u.repeats == Some(1);
+        let folded = matches!(under, [c, z] if once(&c, UnderlayKind::Center) && once(&z, UnderlayKind::Zigzag));
+        if folded {
+            self.warn("underlay-changed", Severity::Changed, "a center line there and a zigzag back became a zigzag there and back");
+        }
+        for u in under.iter().skip(usize::from(folded)) {
             match u.kind {
                 UnderlayKind::Center => {
                     self.flag("center_walk_underlay", true);
@@ -391,7 +398,11 @@ impl Element<'_> {
                 UnderlayKind::Zigzag => {
                     self.flag("zigzag_underlay", true);
                     self.put("zigzag_underlay_inset_mm", u.inset_mm);
-                    self.size("zigzag_underlay_spacing_mm", "underlay spacing", &u.spacing_mm, None);
+                    let mut spacing = u.spacing_mm.clone();
+                    if let (Some(Size::Fixed(v)), Some(1)) = (&mut spacing, u.repeats) {
+                        *v *= 2.0;
+                    }
+                    self.size("zigzag_underlay_spacing_mm", "underlay spacing", &spacing, None);
                 }
                 UnderlayKind::Rows => self.warn("underlay-left-out", Severity::Lost, "a satin has no underlay in rows"),
             }
@@ -421,7 +432,11 @@ impl Element<'_> {
         }
         self.size("max_stitch_length_mm", "stitch length", &s.length_mm, None);
         self.put("staggers", s.stagger.map(f64::from));
-        self.pull(s);
+        // With pull compensation, Ink/Stitch can need many minutes for the rows of one letter. A source that knows its shapes
+        // are like that gives `expand_mm` for Ink/Stitch: the same amount, but on all sides.
+        if !self.object.ext.get("inkstitch").is_some_and(|e| e.contains_key("expand_mm")) {
+            self.pull(s);
+        }
         let rows: Vec<&Underlay> = under.iter().filter(|u| u.kind == UnderlayKind::Rows).collect();
         if rows.len() < under.len() {
             self.warn("underlay-left-out", Severity::Lost, "a fill only has underlay in rows");
