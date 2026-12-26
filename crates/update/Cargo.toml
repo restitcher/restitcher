@@ -1,0 +1,19 @@
+[package]
+name = "restitcher-update"
+description = "Looks for newer versions of the app and its plugins, and puts them in place"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+restitcher-core.workspace = true
+plugin-common.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+miniz_oxide = "0.8"
+# Checks the signature of the list and the sums of the files. ureq brings it along already.
+ring = "0.17.14"
+ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile = "3.27.0"

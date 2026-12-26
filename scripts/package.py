@@ -89,6 +89,11 @@ def main(name, programs):
     with tempfile.TemporaryDirectory() as t:
         shutil.unpack_archive(done, t)
         program = Path(t) / Path(folder.name) / ("restitcher" + end)
+        app = program.with_name("restitcher-app" + end)
+        if name.startswith("macos"):
+            app = program.with_name("Restitcher.app") / "Contents/MacOS/restitcher-app"
+        # the app asks a new version this before it takes it as an update
+        assert run(app, "--version").strip() == f"Restitcher {version}", "the app doesn't start"
         sample = ROOT / "tests/synthetic/shapes.svg"
         found = run(program, "plugins")
         for p in PROGRAMS[2:]:

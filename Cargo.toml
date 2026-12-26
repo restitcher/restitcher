@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/format", "crates/core", "crates/cli", "crates/app", "crates/common", "crates/sew", "crates/web", "plugins/inkstitch", "plugins/vemb", "plugins/zigzag"]
+members = ["crates/format", "crates/core", "crates/cli", "crates/app", "crates/common", "crates/sew", "crates/update", "crates/web", "plugins/inkstitch", "plugins/vemb", "plugins/zigzag"]
 
 [workspace.package]
 version = "0.4.0"

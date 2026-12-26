@@ -4,7 +4,8 @@
 
 ## What happens to a report
 
-- The app uses the network only when you press **Send**. It doesn't look for updates, count anything or send anything in the background.
+- The app sends something only when you press **Send**. It doesn't count anything or send anything in the background. Once a day it fetches the list of new
+  versions from GitHub, the same one for everybody, without a word about you or your plugins. You can switch that off under Formats.
 - Before that, it shows you every word that will be sent. The picture can be left out. The design file is only added if you switch it on.
 - Folder names and the name of your file are taken out of the messages. If you send the design file, its name goes with it.
 - Reports can't be read from outside. Only the people who work on Restitcher read them, to find and fix the problem.

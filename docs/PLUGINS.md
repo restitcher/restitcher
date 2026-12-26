@@ -13,6 +13,9 @@ Adding a program never needs a change to the core.
 That's all; the app shows it under "Formats", where you can remove it again. **A plugin runs with your rights, like any program: only add one from someone you
 trust.** Restitcher asks before it starts a new one for the first time.
 
+**New versions:** the plugins made by the same people as Restitcher are updated along with the app when you press Update there. For any other one, drop the new
+version on the window.
+
 It is copied to your own plugin folder: `~/Library/Application Support/Restitcher/plugins` on macOS, `%APPDATA%\Restitcher\plugins` on Windows and
 `~/.local/share/restitcher/plugins` on Linux. A plugin you added goes before one with the same id that came with Restitcher.
 
@@ -40,7 +43,8 @@ If something goes wrong: a readable message on stderr and an exit code other tha
 }
 ```
 
-- **Version** is your plugin's own one and can be left out. It is only for people: a problem report from the app says which one was used.
+- **Version** is your plugin's own one and can be left out. A problem report from the app says which one was used. The app updates
+  only plugins whose version is three numbers, like this one.
 - **Extensions** are the end of the file name, so a font that is always called `font.json` can say exactly that.
 - **Endings only fonts have:** list them in `extensions` and also in `"font_extensions": [".bbf"]`. The app then proposes the right ending for a
   font and for a design. Leave it out if your format has one ending for both, or no fonts.

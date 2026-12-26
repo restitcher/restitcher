@@ -23,7 +23,7 @@ pub struct Info {
     pub contract: u32,
     pub id: String,
     pub name: String,
-    /// The plugin's own version, in any form it likes. Only for people: a problem report names it.
+    /// The plugin's own version, in any form it likes. A problem report names it, and the app can tell from three numbers whether there is a newer one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub version: Option<String>,
     pub extensions: Vec<String>,
@@ -308,7 +308,8 @@ fn start(program: &Path, args: &[&std::ffi::OsStr], input: bool) -> Result<Child
     Err("this plugin needs Python, which was not found. Get it from python.org".into())
 }
 
-fn run(program: &Path, args: &[&std::ffi::OsStr], input: Option<Vec<u8>>, timeout: Duration) -> Result<Vec<u8>, Error> {
+/// Starts a program without a window, waits for it and gives back what it said.
+pub fn run(program: &Path, args: &[&std::ffi::OsStr], input: Option<Vec<u8>>, timeout: Duration) -> Result<Vec<u8>, Error> {
     let name = program.file_name().unwrap_or_default().to_string_lossy().into_owned();
     let fail = |m: String| Error::Plugin(format!("{name}: {m}"));
     let mut child = start(program, args, input.is_some()).map_err(fail)?;

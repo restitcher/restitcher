@@ -2,7 +2,7 @@
 //! them answers later through the `Door`. The work is done by a second copy of this program (`work`), so the window never stands still, and a
 //! mistake in there can't take it down.
 
-use crate::{read, report, trouble, News, Opened, Step, MISTAKE};
+use crate::{read, report, trouble, Help, News, Opened, Step, MISTAKE};
 use eframe::egui::{self, Color32, ColorImage};
 use embroidery_intent::{Document, Font, Severity};
 use plugin_common::{files, zip};
@@ -67,7 +67,7 @@ pub(crate) enum Job {
 enum Done {
     Opened { file: PathBuf, font: Option<Box<Font>>, from: String, size: Option<[usize; 2]>, light: bool, facts: String, choices: Vec<(String, Option<String>)> },
     Saved { file: PathBuf, format: String, notes: Vec<(Severity, String)> },
-    Trouble { title: String, text: String, plugin_may_help: bool },
+    Trouble { title: String, text: String, help: Help },
 }
 
 /// How long the first part is, that part as JSON with the names and sizes of the files, then the files.
@@ -123,7 +123,7 @@ pub fn work(plugins: &[Plugin], job: &[u8]) -> Vec<u8> {
     let Some((job, input)) = unpack::<Job>(job) else { return vec![] };
     let file = match put(plugins, input) {
         Ok(file) => file,
-        Err(text) => return pack(&Done::Trouble { title: "I can't open this one".into(), text, plugin_may_help: false }, &[]),
+        Err(text) => return pack(&Done::Trouble { title: "I can't open this one".into(), text, help: Help::Nothing }, &[]),
     };
     let (step, mut output) = match job {
         Job::Open => (read(plugins, file), vec![]),
@@ -138,7 +138,7 @@ pub fn work(plugins: &[Plugin], job: &[u8]) -> Vec<u8> {
             Done::Opened { file: o.file, font, from: o.from.info.id, size, light: o.light, facts: o.facts, choices }
         }
         Step::Saved { file, format, notes } => Done::Saved { file, format, notes },
-        Step::Trouble { title, text, plugin_may_help } => Done::Trouble { title, text, plugin_may_help },
+        Step::Trouble { title, text, help } => Done::Trouble { title, text, help },
         _ => return vec![],
     };
     pack(&done, &output)
@@ -175,7 +175,7 @@ pub(crate) fn understand(plugins: &[Plugin], answer: Option<Vec<u8>>) -> (Step, 
     let data = files.into_iter().next().map(|f| f.1).unwrap_or_default();
     let step = match done {
         Done::Saved { file, format, notes } => return (Step::Saved { file, format, notes }, data),
-        Done::Trouble { title, text, plugin_may_help } => Step::Trouble { title, text, plugin_may_help },
+        Done::Trouble { title, text, help } => Step::Trouble { title, text, help },
         Done::Opened { file, font, from, size, light, facts, choices } => {
             let plugin = |id: &str| plugins.iter().find(|p| p.info.id == id).cloned();
             let choices: Vec<_> = choices.into_iter().filter_map(|(id, text)| Some((plugin(&id)?, text))).collect();

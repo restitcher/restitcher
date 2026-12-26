@@ -11,6 +11,7 @@ rules count for you too, above all **what we can't accept**. This page has what 
 | `crates/core` | runs plugins, makes the report. It must never mention an embroidery program |
 | `crates/cli` | the `restitcher` command |
 | `crates/app` | the window. It only asks the core; anything about files, formats or plugins belongs in `crates/core` |
+| `crates/update` | new versions: the signed list, fetching, and swapping old for new. The app shows it; the web page doesn't have it |
 | `crates/web`, `web` | the window as a web page. `crates/web` hands the app its plugins, `web/page.js` does what only a browser can |
 | `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb` | plugins like any other: separate programs, no shortcuts into the core. Only the web page has them built in, and asks them in the same words |
 | `crates/common` | what the plugins share: reading SVG shapes and colors, geometry, the two sides of a satin |

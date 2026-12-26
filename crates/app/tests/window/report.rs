@@ -374,26 +374,33 @@ fn without_an_inbox_nobody_is_asked() {
     assert!(missing(&w, ASK));
 }
 
-/// Only one file knows how to use the network, and it is started in one place. Whoever adds another one has to change this test and say why.
+/// Two files know how to use the network, and each is started in one place: a report when a person presses Send, and the look for new versions, which sends
+/// nothing (`crates/update`). Whoever adds another one has to change this test and say why.
 #[test]
-fn only_a_report_uses_the_network() {
+fn only_a_report_and_the_look_for_updates_use_the_network() {
     let mut found = vec![];
     let mut folders = vec![root().join("crates"), root().join("plugins")];
     while let Some(folder) = folders.pop() {
         for f in std::fs::read_dir(folder).unwrap().flatten().map(|f| f.path()) {
             if f.is_dir() {
-                folders.extend((!f.ends_with("tests")).then_some(f));
+                folders.extend((!f.ends_with("tests") && !f.ends_with("examples")).then_some(f)); // nobody gets those
             } else if f.extension().is_some_and(|e| e == "rs") {
                 let text = std::fs::read_to_string(&f).unwrap();
                 let name = f.strip_prefix(root()).unwrap().to_string_lossy().replace('\\', "/");
-                for word in ["ureq::Agent", "std::net", "TcpStream", "UdpSocket", "reqwest", "report::send("] {
+                for word in ["ureq::Agent", "std::net", "TcpStream", "UdpSocket", "reqwest", "report::send(", "Signed::fetch("] {
                     found.extend((0..text.matches(word).count()).map(|_| format!("{name}: {word}")));
                 }
             }
         }
     }
     found.sort();
-    assert_eq!(found, ["crates/app/src/lib.rs: report::send(", "crates/app/src/report.rs: ureq::Agent"]);
+    let expected = [
+        "crates/app/src/lib.rs: report::send(",
+        "crates/app/src/report.rs: ureq::Agent",
+        "crates/app/src/update.rs: Signed::fetch(",
+        "crates/update/src/get.rs: ureq::Agent",
+    ];
+    assert_eq!(found, expected);
 }
 
 /// Against the real inbox on this computer: see reports/README.md. The numbers it prints can be looked up there.

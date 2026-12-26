@@ -19,6 +19,7 @@ web-time = "1.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "links", "system_fonts", "wayland", "wgpu", "x11"] }
 rfd = "0.18.0"
+restitcher-update = { path = "../update" }
 # Only for sending a problem report (src/report.rs). It brings its own encryption and list of trusted certificates.
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 
@@ -34,4 +35,5 @@ egui_kittest = { version = "0.38.1", features = ["eframe", "wgpu"] }
 restitcher-plugin-inkstitch = { path = "../../plugins/inkstitch" }
 restitcher-plugin-vemb = { path = "../../plugins/vemb" }
 restitcher-plugin-zigzag = { path = "../../plugins/zigzag" }
+ring = "0.17.14"
 tempfile = "3.27.0"
