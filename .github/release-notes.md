@@ -1,10 +1,12 @@
 Restitcher opens an embroidery design made in one program in another one, with satins, fills, settings and sewing order still editable.
 
-**New in 0.2.0**
+**New in 0.3.0**
 
-- **Bold Bobbin fonts** (`.bbf`), both ways: take an Ink/Stitch font to Bold Bobbin, or the other way round.
-- **Fonts for ZigZag:** saved as an ordinary `.ttf`. That carries the letter shapes only, because ZigZag makes the stitches itself.
-- **For people who write plugins:** a stitch generator (`crates/sew`), for formats that keep finished stitches in the file.
+- **A design stays where it was put in the hoop,** from and to Ink/Stitch, ZigZag and Bold Bobbin. If no place was chosen, it is in the middle. Before, a
+  design could end up beside the middle in Bold Bobbin.
+- **Update your plugins too:** with an older one, the design goes to the middle and nothing tells you.
+- **Try it in your browser** first, without installing anything: https://restitcher.github.io/restitcher/
+- **For people who write plugins:** the format has `hoop_center`, and `restitcher test-plugin` checks that a design keeps its place.
 
 **More formats, as plugins:** see the [list of plugins](https://github.com/topics/restitcher-plugin). Drop one on the window to add it.
 
