@@ -116,36 +116,15 @@ impl Sewn {
                 (last, jumps) = (Some(p), 0);
             }
         }
-        s.loose = uncut.into_iter().filter(|(way, color, piece)| !s.is_covered(*way, *color, *piece)).map(|x| x.0).collect();
+        if !uncut.is_empty() {
+            // What is sewn later, from that piece on, hides a thread. Up to `LOOSE` of it may look out.
+            let pieces = s.colors.iter().enumerate().flat_map(|(c, l)| l.iter().enumerate().map(move |(k, l)| (l, (c, k))));
+            let all = Nearby::new(0.4, pieces.flat_map(|(l, which)| l.windows(2).map(move |w| ([w[0], w[1]], which))));
+            s.loose = uncut.into_iter().filter(|(way, color, piece)| all.in_the_open(*way, |which| which >= (*color, *piece)) > LOOSE).map(|x| x.0).collect();
+        }
         s.colors.iter_mut().for_each(|c| c.retain(|l| l.len() > 1));
         s.colors.retain(|c| !c.is_empty());
         Some(s)
-    }
-
-    /// Whether what is sewn later, from that piece on, hides a thread. Up to `LOOSE` of it may look out.
-    fn is_covered(&self, way: [Point; 2], color: usize, piece: usize) -> bool {
-        const NEAR: f64 = 0.4;
-        let [low, high] = [f64::min, f64::max].map(|f| [0, 1].map(|i| f(way[0][i], way[1][i])));
-        let beside = |[a, b]: &[Point; 2]| (0..2).all(|i| a[i].max(b[i]) > low[i] - NEAR && a[i].min(b[i]) < high[i] + NEAR);
-        let later = self.colors[color][piece..].iter().chain(self.colors[color + 1..].iter().flatten());
-        let above: Vec<Point> = steps(later.flat_map(|l| l.windows(2).map(|w| [w[0], w[1]])).filter(beside), 0.2).map(|x| x.0).collect();
-        let open = steps(std::iter::once(way), 0.1).filter(|(p, ..)| above.iter().all(|q| far(*p, *q) > NEAR));
-        open.map(|x| x.1).sum::<f64>() <= LOOSE
-    }
-
-    /// Whether a thread lies there the same way, sewn or not.
-    fn goes_there_too(&self, way: [Point; 2]) -> bool {
-        const NEAR: f64 = 0.5;
-        const SAME_WAY: f64 = 0.97; // 14 degrees
-        let turned = |[a, b]: [Point; 2]| [0, 1].map(|i| (b[i] - a[i]) / far(a, b));
-        let [x, y] = turned(way);
-        let same = |s: &[Point; 2]| {
-            let [u, v] = turned(*s);
-            far(s[0], s[1]) > LOOSE && (x * u + y * v).abs() > SAME_WAY
-        };
-        let there: Vec<Point> = steps(self.segments().chain(self.loose.iter().copied()).filter(same), 0.2).map(|x| x.0).collect();
-        let open = steps(std::iter::once(way), 0.1).filter(|(p, ..)| there.iter().all(|q| far(*p, *q) > NEAR));
-        open.map(|x| x.1).sum::<f64>() <= LOOSE
     }
 
     fn segments(&self) -> impl Iterator<Item = [Point; 2]> + '_ {
@@ -162,14 +141,86 @@ impl Sewn {
     }
 }
 
+/// Points of threads in squares, so that only the ones around a place have to be looked at. `T` says which thread it is.
+struct Nearby<T> {
+    near: f64,
+    squares: HashMap<[i64; 2], Vec<(Point, T)>>,
+}
+
+impl<T: Copy> Nearby<T> {
+    fn new(near: f64, threads: impl Iterator<Item = ([Point; 2], T)>) -> Nearby<T> {
+        let mut all = Nearby { near, squares: HashMap::new() };
+        for (thread, what) in threads {
+            for (p, ..) in steps(std::iter::once(thread), 0.2) {
+                all.squares.entry(all.square(p)).or_default().push((p, what));
+            }
+        }
+        all
+    }
+
+    fn square(&self, p: Point) -> [i64; 2] {
+        p.map(|v| (v / self.near).floor() as i64)
+    }
+
+    /// How many mm of a thread have none of the wanted ones next to them.
+    fn in_the_open(&self, way: [Point; 2], wanted: impl Fn(T) -> bool) -> f64 {
+        let hides = |p: Point| around(self.square(p)).filter_map(|s| self.squares.get(&s)).flatten().any(|(q, what)| far(p, *q) <= self.near && wanted(*what));
+        steps(std::iter::once(way), 0.1).filter(|(p, ..)| !hides(*p)).map(|x| x.1).sum()
+    }
+}
+
+fn around([x, y]: [i64; 2]) -> impl Iterator<Item = [i64; 2]> {
+    (-1..=1).flat_map(move |i| (-1..=1).map(move |j| [x + i, y + j]))
+}
+
 fn cell(p: Point, shift: Point, size: f64) -> Cell {
     (((p[0] + shift[0]) / size).floor() as i32, ((p[1] + shift[1]) / size).floor() as i32)
 }
 
 /// The thread is about 0.4 mm wide.
-fn covered(points: &[Point], shift: Point) -> HashSet<Cell> {
+fn covered(points: &[Point], shift: Point) -> Cells {
     let four = |(x, y): Cell| [(x, y), (x - 1, y), (x, y - 1), (x - 1, y - 1)];
-    points.iter().flat_map(|p| four(cell([p[0] + 0.1, p[1] + 0.1], shift, 0.2))).collect()
+    let at = |p: &Point| cell([p[0] + 0.1, p[1] + 0.1], shift, 0.2);
+    let (low, high) = points.iter().map(at).fold(((i32::MAX, i32::MAX), (i32::MIN, i32::MIN)), |(l, h), (x, y)| ((l.0.min(x), l.1.min(y)), (h.0.max(x), h.1.max(y))));
+    if points.is_empty() {
+        return Cells::default();
+    }
+    let from = (low.0 - 1, low.1 - 1);
+    let size = ((high.0 - from.0 + 1) as usize, (high.1 - from.1 + 1) as usize);
+    let mut all = Cells { from, size, set: vec![false; size.0 * size.1], len: 0 };
+    for c in points.iter().flat_map(|p| four(at(p))) {
+        if let Some(i) = all.index(c) {
+            all.len += usize::from(!all.set[i]);
+            all.set[i] = true;
+        }
+    }
+    all
+}
+
+/// A set of squares, as fast as a picture: comparing looks at the same ones many hundred times.
+#[derive(Default)]
+struct Cells {
+    from: Cell,
+    size: (usize, usize),
+    set: Vec<bool>,
+    len: usize,
+}
+
+impl Cells {
+    fn index(&self, (x, y): Cell) -> Option<usize> {
+        let (x, y) = (usize::try_from(x - self.from.0).ok()?, usize::try_from(y - self.from.1).ok()?);
+        (x < self.size.0 && y < self.size.1).then(|| y * self.size.0 + x)
+    }
+
+    fn contains(&self, c: &Cell) -> bool {
+        self.index(*c).is_some_and(|i| self.set[i])
+    }
+
+    /// How many are in both.
+    fn shared(&self, other: &Cells) -> usize {
+        let row = self.size.0.max(1);
+        self.set.iter().enumerate().filter(|(i, on)| **on && other.contains(&((i % row) as i32 + self.from.0, (i / row) as i32 + self.from.1))).count()
+    }
 }
 
 /// Thread that runs for a while where the other design has none within half a millimetre.
@@ -182,7 +233,7 @@ struct Bare {
 }
 
 /// Some programs turn a short jump into a stitch, so a thread between two shapes isn't always a jump.
-fn bare(other: &HashSet<Cell>, s: &Sewn, shift: Point) -> Bare {
+fn bare(other: &Cells, s: &Sewn, shift: Point) -> Bare {
     const REACH: i32 = 3;
     const LONG: f64 = 0.8;
     let own = covered(&s.along(0.1).map(|x| x.0).collect::<Vec<_>>(), shift);
@@ -296,8 +347,8 @@ pub fn compare(original: &Sewn, converted: &Sewn) -> Comparison {
     let (_, near) = best(around(center, (reach / 0.25).ceil() as i32, 0.25), &hits);
     let same = |by: Point| {
         let other = covered(&there, by);
-        let both = here.intersection(&other).count() as f64;
-        both / (here.len() as f64 + other.len() as f64 - both)
+        let both = here.shared(&other) as f64;
+        both / (here.len as f64 + other.len as f64 - both)
     };
     let (_, near) = best(around(near, 1, 0.2), &same);
     let (same_area, shift) = best(around(near, 1, 0.1), &same);
@@ -360,7 +411,16 @@ pub fn compare(original: &Sewn, converted: &Sewn) -> Comparison {
     if c.colors[0] != c.colors[1] {
         c.failed.push(format!("{} colors in a row became {}", c.colors[0], c.colors[1]));
     }
-    let new: Vec<[Point; 2]> = converted.loose.iter().filter(|w| !original.goes_there_too(w.map(|p| [p[0] + shift[0], p[1] + shift[1]]))).copied().collect();
+    // Unless a thread lies there the same way in the original, sewn or not: within 14 degrees.
+    let turned = |[a, b]: [Point; 2]| [0, 1].map(|i| (b[i] - a[i]) / far(a, b));
+    let long = original.segments().chain(original.loose.iter().copied()).filter(|[a, b]| !converted.loose.is_empty() && far(*a, *b) > LOOSE);
+    let there = Nearby::new(0.5, long.map(|t| (t, turned(t))));
+    let is_new = |w: &&[Point; 2]| {
+        let way = w.map(|p| [p[0] + shift[0], p[1] + shift[1]]);
+        let [x, y] = turned(way);
+        there.in_the_open(way, |[u, v]| (x * u + y * v).abs() > 0.97) > LOOSE
+    };
+    let new: Vec<[Point; 2]> = converted.loose.iter().filter(is_new).copied().collect();
     if !new.is_empty() && converted.loose.len() > original.loose.len() {
         c.failed.push(format!("threads between shapes that aren't cut: {}, in the original {}", converted.loose.len(), original.loose.len()));
         c.failed.extend(listed(&new));
