@@ -47,7 +47,8 @@ jobs:
           case $NAME in windows*) export RUSTFLAGS="-C target-feature=+crt-static";; esac
           case $NAME in
           linux*)
-            cargo build --workspace --exclude restitcher-app --release --locked --target "$TARGETS"
+            # only the app uses the updater, and what checks its signatures needs a C compiler that musl hasn't here
+            cargo build --workspace --exclude restitcher-app --exclude restitcher-update --release --locked --target "$TARGETS"
             cargo build -p restitcher-app --release --locked
             cp target/release/restitcher-app "target/$TARGETS/release/";;
           *) for t in $TARGETS; do cargo build --release --locked --target "$t"; done;;
