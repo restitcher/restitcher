@@ -82,7 +82,13 @@ impl World {
         serde_json::json!({"version": version, "news": news, "files": files})
     }
     fn publish(&self, app_version: &str, plugin_version: &str, format: u32) {
-        let filling: Vec<u8> = (0..1_500_000u64).map(|i| (i.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> 56) as u8).collect();
+        let mut x = 1u64;
+        let noise = std::iter::repeat_with(|| {
+            x = (x ^ x << 13) ^ (x ^ x << 13) >> 7;
+            x ^= x << 17;
+            (x >> 32) as u8
+        });
+        let filling: Vec<u8> = noise.take(1_500_000).collect(); // so that packing doesn't make it small
         let bin = [("x/restitcher-app".to_string(), app(app_version).into_bytes()), ("x/restitcher-plugin-own".into(), plugin("9.9.9").into_bytes()), ("x/more".into(), filling)];
         let mac = [("x/Restitcher.app/Contents/MacOS/restitcher-app".to_string(), app(app_version).into_bytes())];
         let zip = plugin_common::zip::pack_all(if cfg!(target_os = "macos") { &mac } else { &bin });
