@@ -11,6 +11,8 @@ use std::fmt::Write;
 const MARGIN: f64 = 5.0;
 /// A thread longer than this between two shapes shows, so it is cut.
 const LOOSE: f64 = 1.0;
+/// A zigzag that goes less than this from side to side, in mm, is nearly a line. With few stitches it would cut across tight curves.
+const SHALLOW: f64 = 1.0;
 /// Rows farther apart than this don't cover what is below them.
 const OPEN: f64 = 0.8;
 /// What Ink/Stitch calls the mark that makes a line a guide.
@@ -376,14 +378,21 @@ impl Element<'_> {
         self.put("push_compensation_mm", s.push_mm);
         self.put("short_stitch_inset", s.short_stitch_inset.map(|v| v * 100.0));
         self.pull(s);
-        // Ink/Stitch sews a zigzag there and back. One that is only sewn once gets half the stitches each way. The way there does what a
-        // center line before it did: otherwise there would be twice as much underlay.
-        let once = |u: &&Underlay, kind| u.kind == kind && u.repeats == Some(1);
-        let folded = matches!(under, [c, z] if once(&c, UnderlayKind::Center) && once(&z, UnderlayKind::Zigzag));
-        if folded {
-            self.warn("underlay-changed", Severity::Changed, "a center line there and a zigzag back became a zigzag there and back");
-        }
-        for u in under.iter().skip(usize::from(folded)) {
+        // Ink/Stitch sews a zigzag there and back, so a center line there and a zigzag back would become twice as much underlay.
+        let there_and_back = match under {
+            [c, z] if (c.kind, z.kind, c.repeats, z.repeats) == (UnderlayKind::Center, UnderlayKind::Zigzag, Some(1), Some(1)) => {
+                let wide = rails_apart(&rails).or(o.width_mm).unwrap_or(0.0);
+                Some(if wide - 2.0 * z.inset_mm.unwrap_or(0.0) < SHALLOW {
+                    self.warn("underlay-changed", Severity::Changed, "in narrow satins, a center line there and a zigzag back became a center line there and back");
+                    vec![Underlay { repeats: Some(2), ..c.clone() }]
+                } else {
+                    self.warn("underlay-changed", Severity::Changed, "a center line there and a zigzag back became a zigzag there and back");
+                    vec![z.clone()]
+                })
+            }
+            _ => None,
+        };
+        for u in there_and_back.as_deref().unwrap_or(under) {
             match u.kind {
                 UnderlayKind::Center => {
                     self.flag("center_walk_underlay", true);
@@ -398,6 +407,7 @@ impl Element<'_> {
                 UnderlayKind::Zigzag => {
                     self.flag("zigzag_underlay", true);
                     self.put("zigzag_underlay_inset_mm", u.inset_mm);
+                    // Sewn only once, it gets half the stitches each way.
                     let mut spacing = u.spacing_mm.clone();
                     if let (Some(Size::Fixed(v)), Some(1)) = (&mut spacing, u.repeats) {
                         *v *= 2.0;
@@ -455,4 +465,15 @@ impl Element<'_> {
         self.put("fill_underlay_max_stitch_length_mm", first.length_mm);
         self.put("fill_underlay_inset_mm", first.inset_mm);
     }
+}
+
+/// How wide a satin is on average.
+fn rails_apart(rails: &[Vec<Point>]) -> Option<f64> {
+    const PLACES: u32 = 20;
+    let [a, b] = rails else { return None };
+    let across = |i: u32| {
+        let [p, q] = [a, b].map(|r| at(length(r) * f64::from(i) / f64::from(PLACES), r));
+        (p[0] - q[0]).hypot(p[1] - q[1])
+    };
+    Some((0..=PLACES).map(across).sum::<f64>() / f64::from(PLACES + 1))
 }

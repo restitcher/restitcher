@@ -448,3 +448,31 @@ fn rows_follow_their_guide_line_there_and_back() {
     again[0].ext = o.ext.clone();
     assert_eq!(Some(again), doc.objects);
 }
+
+#[test]
+fn an_underlay_that_is_sewn_once_is_not_doubled() {
+    let folder = tempfile::tempdir().unwrap();
+    let written = |wide: f64, times: Option<u32>| {
+        let layer = |kind, inset_mm, spacing: Option<f64>| Underlay { kind, inset_mm, spacing_mm: spacing.map(Size::Fixed), repeats: times, ..Default::default() };
+        let mut doc = Document::design("other");
+        doc.palette = vec![Thread { id: "t".into(), hex: "#ff0000".into(), ..Default::default() }];
+        doc.objects = Some(vec![Object {
+            id: "o".into(),
+            kind: ObjectKind::Satin,
+            thread: Some("t".into()),
+            rails: Some(["M 5,5 L 45,5".into(), format!("M 5,{0} L 45,{0}", 5.0 + wide)]),
+            underlay: Some(Underlays::List(vec![layer(UnderlayKind::Center, None, None), layer(UnderlayKind::Zigzag, Some(0.6), Some(2.5))])),
+            ..Default::default()
+        }]);
+        let file = folder.path().join(format!("{wide}{times:?}.svg"));
+        plugin().write(&doc, &file).unwrap();
+        let text = std::fs::read_to_string(file).unwrap();
+        let value = |k: &str| text.split_once(&format!("inkstitch:{k}=\"")).map(|t| t.1.split('"').next().unwrap().to_string());
+        ["center_walk_underlay", "center_walk_underlay_repeats", "zigzag_underlay", "zigzag_underlay_spacing_mm"].map(value)
+    };
+    let is = |a: [Option<String>; 4], b: [&str; 4]| assert_eq!(a.map(|v| v.filter(|v| v != "false").unwrap_or_default()), b);
+    // Ink/Stitch sews both there and back: one zigzag, with half the stitches each way
+    is(written(4.0, Some(1)), ["", "", "true", "5"]);
+    is(written(1.5, Some(1)), ["true", "2", "", ""]);
+    is(written(4.0, Some(2)), ["true", "2", "true", "2.5"]);
+}
