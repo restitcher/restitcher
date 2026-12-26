@@ -476,3 +476,21 @@ fn an_underlay_that_is_sewn_once_is_not_doubled() {
     is(written(1.5, Some(1)), ["true", "2", "", ""]);
     is(written(4.0, Some(2)), ["true", "2", "true", "2.5"]);
 }
+
+#[test]
+fn a_line_is_cut_where_it_ends_not_where_it_is_closest() {
+    let d = tempfile::tempdir().unwrap();
+    // Two lines side by side: from the end of the first it is 20 mm back to the start of the second.
+    let cuts = |times: &str, second: &str| {
+        let text = r##"{"format":"embroidery-intent","version":"1.0.0","kind":"design","source":{"format":"test"},"palette":[{"id":"t1","hex":"#ff0000"}],"objects":[
+            {"id":"a","type":"run","thread":"t1","path":"M 0,0 L 20,0","stitch":{"repeats":TIMES},"after":"auto"},
+            {"id":"b","type":"run","thread":"t1","path":"SECOND","after":"auto"}],"warnings":[]}"##;
+        let doc: Document = serde_json::from_str(&text.replace("SECOND", second).replace("TIMES", times)).unwrap();
+        let out = d.path().join("lines.svg");
+        plugin().write(&doc, &out).unwrap();
+        std::fs::read_to_string(&out).unwrap().matches("trim_after").count()
+    };
+    assert_eq!((cuts("1", "M 0,0.5 L 20,0.5"), cuts("1", "M 20,0.5 L 0,0.5")), (1, 0));
+    // sewn there and back
+    assert_eq!((cuts("2", "M 0,0.5 L 20,0.5"), cuts("2", "M 20,0.5 L 0,0.5")), (0, 1));
+}

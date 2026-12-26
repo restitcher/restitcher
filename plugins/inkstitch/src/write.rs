@@ -84,10 +84,17 @@ pub fn draw(objects: &[Object], palette: &[Thread]) -> Result<Drawing, String> {
     let mut symbols: Vec<&'static str> = vec![];
     for (n, o) in objects.iter().enumerate() {
         let next = objects.get(n + 1).filter(|x| x.thread == o.thread && o.after == Some(After::Auto));
-        let place = |p: Option<Point>, o: &Object| p.map_or_else(|| ground(o), |p| vec![vec![vec![p]]]);
+        // A line starts and ends at its own ends, wherever the next shape is; the others where they are close to each other.
+        let line_end = |o: &Object, last: bool| {
+            let lines = o.path.as_deref().filter(|_| o.kind == ObjectKind::Run).and_then(|d| parse(d, Matrix::scale(1.0, 1.0)).ok())?;
+            // sewn there and back it ends where it starts
+            let back = o.stitch.as_ref().and_then(|s| s.repeats).is_some_and(|n| n % 2 == 0);
+            if last && !back { lines.last()?.points().last().copied() } else { lines.first()?.points().first().copied() }
+        };
+        let place = |p: Option<Point>, o: &Object, last: bool| p.or_else(|| line_end(o, last)).map_or_else(|| ground(o), |p| vec![vec![vec![p]]]);
         let anywhere = |o: &Object, end: Option<Point>| o.kind == ObjectKind::Fill && end.is_none();
         let loose = next.is_some_and(|x| {
-            let far = gap(&place(o.exit, o), &place(x.entry, x));
+            let far = gap(&place(o.exit, o, true), &place(x.entry, x, false));
             far > if anywhere(o, o.exit) || anywhere(x, x.entry) { 0.0 } else { LOOSE }
         });
         // Two threads that look the same: Ink/Stitch would sew on without letting anyone change them.
