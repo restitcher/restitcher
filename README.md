@@ -5,6 +5,9 @@ Not a stitch-file converter: it moves what the digitizer meant.
 
 ![Drop a design, choose a program, done](docs/app.png)
 
+**[Try it in your browser](https://restitcher.github.io/restitcher/)**, nothing to install. Your designs stay on your computer. It knows Ink/Stitch, ZigZag and
+Bold Bobbin; the app can learn more.
+
 **The app:** open `Restitcher.app` (macOS), `restitcher-app.exe` (Windows) or `restitcher-app` (Linux), drop a design on it and choose where to take it.
 Afterwards it says what was changed or left out. The file you opened is never touched.
 
