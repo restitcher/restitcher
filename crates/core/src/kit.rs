@@ -1,7 +1,7 @@
 //! The test kit: what does a plugin keep, and what does it lose without saying so?
 
 use crate::{fit, plugin::Plugin, Error};
-use embroidery_intent::{Document, Severity};
+use embroidery_intent::{Area, Document, Kind, Object, ObjectKind, Point, Severity, Size, Stitch, Thread, PLACE_LOST};
 use serde_json::Value;
 use std::path::Path;
 
@@ -41,6 +41,65 @@ pub fn round_trip(plugin: &Plugin, sample: &Path, folder: &Path) -> Result<Outco
         out.passed.push(format!("{count} objects come back the same, or the writer said what changed"));
     }
     Ok(out)
+}
+
+/// Where a design is on the hoop has to survive the way from every plugin to every other one, and back to itself: in the middle if nobody chose
+/// a place, or as far from the middle as it was. A writer that can't keep a place says so with the code `place-lost`.
+pub fn place(plugins: &[&Plugin], folder: &Path) -> Result<Outcome, Error> {
+    /// More than one step of the coarsest file, less than anyone would see.
+    const CLOSE: f64 = 0.15;
+    let writers: Vec<&&Plugin> = plugins.iter().filter(|p| p.info.writes.contains_key(&Kind::Design) && p.info.reads.contains_key(&Kind::Design)).collect();
+    let mut out = Outcome::default();
+    for (a, b) in writers.iter().flat_map(|a| writers.iter().map(move |b| (a, b))) {
+        // Near a corner of a page, as in a drawing; and both near and far from the middle.
+        for away in [None, Some([20.8, -7.3]), Some([-33.3, 12.2]), Some([0.0, 41.0]), Some([0.4, -0.2])] {
+            let mut doc = framed(away);
+            let mut kept = away;
+            for (n, p) in [a, b].into_iter().enumerate() {
+                let end = p.info.extensions.first().map_or("", String::as_str);
+                let file = folder.join(format!("place-{n}{end}"));
+                if p.write(&doc, &file)?.iter().any(|w| w.code == PLACE_LOST) {
+                    kept = None;
+                }
+                doc = p.read(&file)?;
+            }
+            let name = format!("{} to {}, {}", a.info.id, b.info.id, away.map_or("no place".into(), |v| format!("{} and {} mm from the middle", v[0], v[1])));
+            let is = off(&doc);
+            let near = |x: Point, y: Point| (0..2).all(|i| (x[i] - y[i]).abs() < CLOSE);
+            match (kept, is) {
+                (None, None) if away.is_some() => out.passed.push(format!("{name}: announced that it goes to the middle")),
+                (None, None) => out.passed.push(name),
+                (Some(x), Some(y)) if near(x, y) => out.passed.push(name),
+                _ => out.failed.push(format!("{name}: {is:?} instead of {kept:?}")),
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// A frame of 60 by 30 mm with a filled square in it.
+fn framed(away: Option<Point>) -> Document {
+    let mut doc = Document::design("test");
+    doc.palette = vec![Thread { id: "t".into(), hex: "#204080".into(), ..Default::default() }];
+    let square = Area { outline: "M 120,50 L 140,50 L 140,60 L 120,60 Z".into(), ..Default::default() };
+    let rows = Stitch { spacing_mm: Some(Size::Fixed(0.4)), angle_deg: Some(0.0), ..Default::default() };
+    let thing = |id: &str, kind| Object { id: id.into(), thread: Some("t".into()), kind, ..Default::default() };
+    doc.objects = Some(vec![
+        Object { areas: vec![square], stitch: Some(rows), ..thing("square", ObjectKind::Fill) },
+        Object { path: Some("M 100,40 L 160,40 L 160,70 L 100,70 L 100,40".into()), ..thing("frame", ObjectKind::Run) },
+    ]);
+    doc.hoop_center = away.map(|v| [130.0 - v[0], 55.0 - v[1]]);
+    doc
+}
+
+/// How far the middle of the design is from the middle of the hoop. The frame has straight sides, so its corners are enough.
+fn off(doc: &Document) -> Option<Point> {
+    let hoop = doc.hoop_center?;
+    let paths = doc.walk().into_iter().filter_map(|o| o.path.as_deref());
+    let corners: Vec<Point> = paths.flat_map(|d| d.split(' ')).filter_map(|w| w.split_once(',')).filter_map(|(x, y)| Some([x.parse().ok()?, y.parse().ok()?])).collect();
+    let edge = |i: usize, f: fn(f64, f64) -> f64| corners.iter().map(|p| p[i]).reduce(f);
+    let one = |i: usize| Some((edge(i, f64::min)? + edge(i, f64::max)?) / 2.0 - hoop[i]);
+    Some([one(0)?, one(1)?])
 }
 
 /// The object a difference is in: "/objects/3/..." or "/font/glyphs/7/objects/0/...".

@@ -1,6 +1,6 @@
 //! Where a design is on the hoop. Most programs put it in the middle unless the file says otherwise, so only another place is written down.
 use crate::geometry::{parse, round2, Matrix, Path};
-use embroidery_intent::{Document, Point};
+use embroidery_intent::{Document, Point, Severity, Warning, PLACE_LOST};
 
 /// Closer to the middle than this, in mm, a design is in the middle.
 const NEAR: f64 = 0.05;
@@ -26,6 +26,12 @@ pub fn put(doc: &mut Document, hoop: Point) -> Result<(), String> {
     let away = middle(doc)?.filter(|m| (0..2).any(|i| (m[i] - hoop[i]).abs() >= NEAR));
     doc.hoop_center = away.map(|_| round2(hoop));
     Ok(())
+}
+
+/// For a writer whose program always puts a design in the middle: what to say, if that isn't where it was.
+pub fn lost(doc: &Document, program: &str) -> Option<Warning> {
+    let text = format!("where the design was on the hoop: {program} puts every design in the middle");
+    doc.hoop_center.map(|_| Warning::new(PLACE_LOST, Severity::Lost, None, text))
 }
 
 /// For a writer: the middle of the hoop. Without a place of its own that is the middle of the design, to a whole tenth of a millimetre, so

@@ -203,7 +203,12 @@ fn run(a: &Args) -> Result<bool, Error> {
             let p = choose(&plugins, Path::new(sample), a.from.as_deref(), true)?;
             let folder = std::env::temp_dir().join(format!("restitcher-kit-{}", std::process::id()));
             std::fs::create_dir_all(&folder).map_err(|e| Error::File(e.to_string()))?;
-            let result = kit::round_trip(p, Path::new(sample), &folder);
+            let result = kit::round_trip(p, Path::new(sample), &folder).and_then(|mut all| {
+                let place = kit::place(&[p], &folder)?;
+                all.passed.extend(place.passed);
+                all.failed.extend(place.failed);
+                Ok(all)
+            });
             let _ = std::fs::remove_dir_all(&folder);
             let result = result?;
             result.passed.iter().for_each(|m| println!("ok   {m}"));

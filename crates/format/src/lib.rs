@@ -13,6 +13,8 @@ use std::sync::OnceLock;
 pub const SCHEMA: &str = include_str!("../schema/embroidery-intent-v1.schema.json");
 pub const FORMAT: &str = "embroidery-intent";
 pub const VERSION: &str = "1.1.0";
+/// The code of the warning that a design with a place of its own on the hoop goes to the middle.
+pub const PLACE_LOST: &str = "place-lost";
 
 pub type Point = [f64; 2];
 /// Settings only one program knows, under that program's name.

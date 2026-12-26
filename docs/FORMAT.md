@@ -7,7 +7,7 @@ Schema: `crates/format/schema/embroidery-intent-v1.schema.json`. Example: `tests
 
 1. **Units.** Millimetres and degrees. x right, y **down**. The origin can be anywhere, and a reader doesn't move the design. `hoop_center` (since 1.1)
    is the middle of the hoop, for a design that was put somewhere else on purpose. Missing means that the design is in the middle, wherever it
-   is drawn. A writer keeps the place, or warns.
+   is drawn. A writer keeps the place, or warns (`place-lost`).
 2. **Write the defaults out.** Programs have different defaults, so a reader stores the value that would be used, not "missing".
    Missing means the reader doesn't know.
 3. **Automatic stays automatic.** `{"auto": true, "value": 0.41, "scale": 0.9}`: `value` is what the source program came to, `scale` its

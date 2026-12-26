@@ -3070,7 +3070,11 @@ version = "0.2.0"
 dependencies = [
  "embroidery-intent",
  "restitcher-core",
+ "restitcher-plugin-inkstitch",
+ "restitcher-plugin-vemb",
+ "restitcher-plugin-zigzag",
  "serde_json",
+ "tempfile",
 ]
 
 [[package]]

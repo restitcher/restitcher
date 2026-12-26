@@ -96,7 +96,9 @@ Any language works, but the person who installs your plugin has to be able to ru
 Copy `examples/plugin-template/restitcher-plugin-dots.py`, a complete read-only plugin in about 50 lines. Then:
 
 1. `restitcher --plugin YOURS inspect SAMPLE`: is everything there?
-2. `restitcher --plugin YOURS test-plugin SAMPLE`: reads, writes and reads again. Any difference you didn't warn about fails.
+2. `restitcher --plugin YOURS test-plugin SAMPLE`: reads, writes and reads again. Any difference you didn't warn about fails. It also moves a
+   small design around on the hoop: a chosen place has to come back, and without one the design has to be in the middle
+   ([`hoop_center`](FORMAT.md)). `plugin_common::place` does both. If your program can't keep a place, warn with the code `place-lost`.
 3. Sew the design in its own program and the converted one in the other program, export both as DST, and compare them:
    `restitcher compare ORIGINAL.dst CONVERTED.dst --picture OUT.svg`. Step 2 can't see a wrong default, unit or angle; this can.
 4. Look at the picture. The original is on the left, the converted design on the right, and what failed is marked in red.

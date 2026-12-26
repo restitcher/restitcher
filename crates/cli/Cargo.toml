@@ -9,3 +9,10 @@ license.workspace = true
 restitcher-core.workspace = true
 embroidery-intent.workspace = true
 serde_json.workspace = true
+
+# Only for testing them against each other.
+[dev-dependencies]
+restitcher-plugin-inkstitch = { path = "../../plugins/inkstitch" }
+restitcher-plugin-vemb = { path = "../../plugins/vemb" }
+restitcher-plugin-zigzag = { path = "../../plugins/zigzag" }
+tempfile = "3.27.0"
