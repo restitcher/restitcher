@@ -5,6 +5,7 @@ pub mod files;
 pub mod geometry;
 pub mod overlap;
 pub mod pairs;
+pub mod place;
 pub mod png;
 pub mod svg;
 pub mod ttf;

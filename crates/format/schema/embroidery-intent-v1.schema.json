@@ -22,6 +22,7 @@
     "palette": {"type": "array", "items": {"$ref": "#/$defs/thread"}},
     "fabric": {"type": "string"},
     "hoop_mm": {"$ref": "#/$defs/point"},
+    "hoop_center": {"$ref": "#/$defs/point", "description": "Where the middle of the hoop is. Missing: in the middle of the design"},
     "objects": {"type": "array", "items": {"$ref": "#/$defs/object"}},
     "font": {"$ref": "#/$defs/font"},
     "warnings": {"type": "array", "items": {"$ref": "#/$defs/warning"}},

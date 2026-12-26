@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 
 pub const SCHEMA: &str = include_str!("../schema/embroidery-intent-v1.schema.json");
 pub const FORMAT: &str = "embroidery-intent";
-pub const VERSION: &str = "1.0.0";
+pub const VERSION: &str = "1.1.0";
 
 pub type Point = [f64; 2];
 /// Settings only one program knows, under that program's name.
@@ -40,6 +40,9 @@ model! {
         fabric: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         hoop_mm: Option<Point>,
+        /// Where the middle of the hoop is. Missing: in the middle of the design.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        hoop_center: Option<Point>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         objects: Option<Vec<Object>>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -322,6 +325,7 @@ impl Document {
 
     /// The whole design to another place. For writers whose program expects it somewhere, such as in the middle of its hoop.
     pub fn shift(&mut self, by: Point) -> Result<(), String> {
+        self.hoop_center = self.hoop_center.map(|p| [p[0] + by[0], p[1] + by[1]]);
         self.objects.iter_mut().flatten().try_for_each(|o| layout::move_object(o, 1.0, by))
     }
 
