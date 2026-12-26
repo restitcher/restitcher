@@ -447,6 +447,8 @@ impl Element<'_> {
         // are like that gives `expand_mm` for Ink/Stitch: the same amount, but on all sides.
         if !self.object.ext.get("inkstitch").is_some_and(|e| e.contains_key("expand_mm")) {
             self.pull(s);
+        } else if s.pull_mm.is_some_and(|p| p != [0.0; 2]) {
+            self.warn("pull-changed", Severity::Changed, "pull compensation became a wider shape: the same amount, but on all sides");
         }
         let rows: Vec<&Underlay> = under.iter().filter(|u| u.kind == UnderlayKind::Rows).collect();
         if rows.len() < under.len() {
