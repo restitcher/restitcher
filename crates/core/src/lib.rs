@@ -90,7 +90,7 @@ pub fn fit(doc: &mut Document, writer: &Plugin, allow_loss: bool) -> Result<Vec<
     let mut missing: BTreeMap<ObjectKind, Vec<String>> = BTreeMap::new();
     let mut sort = |list: &mut Vec<Object>| {
         let mut out = vec![];
-        place(std::mem::take(list), can, &mut out, &mut missing, &mut warnings);
+        place(guided(std::mem::take(list), writer.info.guides, &mut warnings), can, &mut out, &mut missing, &mut warnings);
         *list = out;
     };
     doc.objects.iter_mut().for_each(&mut sort);
@@ -106,6 +106,28 @@ pub fn fit(doc: &mut Document, writer: &Plugin, allow_loss: bool) -> Result<Vec<
         }
     }
     Ok(warnings)
+}
+
+/// For writers whose fills can't follow a line: the finished lines, or straight rows if there are none.
+fn guided(list: Vec<Object>, can: bool, warnings: &mut Vec<Warning>) -> Vec<Object> {
+    let mut out = vec![];
+    for mut o in list {
+        let inner = o.objects.take().map(|l| guided(l, can, warnings));
+        if can || o.guide.is_none() || o.kind != ObjectKind::Fill {
+            out.push(Object { objects: inner, ..o });
+            continue;
+        }
+        let mut lines = inner.unwrap_or_default();
+        let Some(last) = lines.last_mut() else {
+            warnings.push(Warning::new("guide-left-out", Severity::Changed, Some(&o.id), "rows that follow a line became straight rows"));
+            out.push(Object { guide: None, ..o });
+            continue;
+        };
+        warnings.push(Warning::new("guide-flattened", Severity::Changed, Some(&o.id), "a fill whose rows follow a line became plain lines: sewn the same, but its shape can't be changed any more"));
+        last.after = o.after;
+        out.extend(lines.into_iter().map(|l| Object { group: l.group.or_else(|| o.group.clone().or(Some(o.id.clone()))), layer: o.layer, ..l }));
+    }
+    out
 }
 
 fn place(
@@ -186,4 +208,33 @@ pub fn deliver(mut doc: Document, from: &Plugin, to: &Plugin, output: &Path, all
     warnings.extend(fit(&mut doc, to, allow.loss)?);
     warnings.extend(save(&doc, to, output, allow.replace)?);
     Ok(Report { from: from.info.id.clone(), to: to.info.id.clone(), objects, warnings })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn wave(lines: Option<Vec<Object>>) -> Object {
+        Object { id: "w".into(), kind: ObjectKind::Fill, guide: Some("M 0,0 L 1,9".into()), objects: lines, after: Some(embroidery_intent::After::Trim), ..Default::default() }
+    }
+
+    #[test]
+    fn who_cannot_follow_a_line_gets_the_finished_lines() {
+        let line = |id: &str| Object { id: id.into(), kind: ObjectKind::Run, path: Some("M 0,0 L 1,9".into()), ..Default::default() };
+        let mut said = vec![];
+        let out = guided(vec![wave(Some(vec![line("a"), line("b")])), line("c")], false, &mut said);
+        assert_eq!(out.iter().map(|o| o.id.as_str()).collect::<Vec<_>>(), ["a", "b", "c"]);
+        assert_eq!((out[0].group.as_deref(), out[0].after, out[1].after), (Some("w"), None, Some(embroidery_intent::After::Trim)));
+        assert_eq!(said.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(), ["guide-flattened"]);
+
+        // without them the shape stays, with straight rows
+        said.clear();
+        let out = guided(vec![wave(None)], false, &mut said);
+        assert_eq!((out[0].kind, out[0].guide.is_none(), said[0].code.as_str()), (ObjectKind::Fill, true, "guide-left-out"));
+
+        // and who can gets it as it is
+        said.clear();
+        let all = vec![wave(Some(vec![line("a")]))];
+        assert_eq!((guided(all.clone(), true, &mut said), said.len()), (all, 0));
+    }
 }

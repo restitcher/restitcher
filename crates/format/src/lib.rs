@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 
 pub const SCHEMA: &str = include_str!("../schema/embroidery-intent-v1.schema.json");
 pub const FORMAT: &str = "embroidery-intent";
-pub const VERSION: &str = "1.1.0";
+pub const VERSION: &str = "1.2.0";
 /// The code of the warning that a design with a place of its own on the hoop goes to the middle.
 pub const PLACE_LOST: &str = "place-lost";
 
@@ -99,6 +99,8 @@ model! {
         closed: Option<bool>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         areas: Vec<Area>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        guide: Option<String>,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         path: Option<String>,
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -501,6 +503,15 @@ mod tests {
             m.as_object_mut().unwrap().remove(missing);
             assert!(with(m).is_err(), "{missing}");
         }
+    }
+
+    #[test]
+    fn an_older_program_can_leave_a_guide_out() {
+        // What a version without the field does with it: the fill stays, with straight rows.
+        let mut v: Value = serde_json::from_str(SAMPLE).unwrap();
+        v["objects"][0]["guide"] = "M 0,0 L 9,9".into();
+        assert!(parse(&v.to_string()).is_ok());
+        assert_eq!(VERSION, "1.2.0", "a new field needs a new version, or older programs refuse the file");
     }
 
     #[test]

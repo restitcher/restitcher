@@ -51,6 +51,7 @@ If something goes wrong: a readable message on stderr and an exit code other tha
 - **Read-only or write-only:** leave `writes` or `reads` empty. Designs and fonts are listed separately (`"font": [...]`).
 - **What won't fit:** the core compares the document with `writes` before the plugin runs. Lettering a writer doesn't know becomes plain
   shapes. Anything else that doesn't fit stops the conversion, unless the user chose `--allow-loss`.
+- **Rows that follow a line:** say `"guides": true` if your fills can have a `guide`. If not, the core gives you the finished lines instead.
 - **Warnings:** a writer reports every value it couldn't keep, with the object's id and `changed` or `lost`.
 - **Settings only your program has** go under `ext.YOUR-ID` in the object, so they survive a trip through this format.
 - **Options:** `--key-file FILE` if the user gave one. A key can also come from an environment variable. Never print or log it, and never

@@ -28,9 +28,10 @@ fn all_lines(o: &Object) -> Vec<Line> {
     out
 }
 
-/// What is really sewn: lettering and motifs only hold other objects.
+/// What is really sewn: lettering and motifs only hold other objects, and so do fills that come with their finished lines.
 fn sewn(doc: &Document) -> Vec<&Object> {
-    doc.walk().into_iter().filter(|o| !matches!(o.kind, ObjectKind::Lettering | ObjectKind::Motif)).collect()
+    let holds = |o: &Object| matches!(o.kind, ObjectKind::Lettering | ObjectKind::Motif) || o.guide.is_some() && o.objects.is_some();
+    doc.walk().into_iter().filter(|o| !holds(o)).collect()
 }
 
 /// Width and height in millimetres, and where it starts.

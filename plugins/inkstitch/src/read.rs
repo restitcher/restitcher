@@ -49,11 +49,19 @@ pub struct Reader<'a> {
     pub layers: bool,
     /// What was said once and needn't be said for every object.
     told: HashSet<String>,
+    /// The fill that is read has a line its rows follow.
+    guided: bool,
     /// Object id -> the Ink/Stitch commands connected to it: (command, place).
     commands: HashMap<&'a str, Vec<(String, Point)>>,
 }
 
 pub const ORIGIN: &str = "inkstitch_origin";
+
+/// The line that the rows of this fill follow: Ink/Stitch takes the first one in the same group.
+fn guide_of<'a>(fill: Node<'a, 'a>) -> Option<Node<'a, 'a>> {
+    let group = fill.parent_element().filter(|g| fill.attribute((INK, "fill_method")) == Some("guided_fill") && g.tag_name().name() == "g")?;
+    group.children().find(|c| c.attribute("style").is_some_and(|s| s.contains("inkstitch-guide-line")) && path_data(*c).is_some())
+}
 
 /// The symbol a `use` shows.
 fn link<'a>(n: Node<'a, 'a>) -> &'a str {
@@ -84,7 +92,7 @@ impl<'a> Reader<'a> {
     pub fn new(doc: Document, page: Matrix, root: Node<'a, 'a>) -> Self {
         let version = root.descendants().find(|n| n.tag_name().name() == "inkstitch_svg_version").and_then(|n| n.text()?.trim().parse::<u32>().ok());
         let old = version.is_some_and(|v| v < 3);
-        let mut r = Reader { doc, objects: vec![], ids: HashSet::new(), page, old, layers: false, told: HashSet::new(), commands: HashMap::new() };
+        let mut r = Reader { doc, objects: vec![], ids: HashSet::new(), page, old, layers: false, told: HashSet::new(), guided: false, commands: HashMap::new() };
         r.find_commands(root);
         r
     }
@@ -142,11 +150,15 @@ impl<'a> Reader<'a> {
         if style.hidden() {
             return Ok(());
         }
+        let outer = m;
         let m = m.then(transform(node));
         // Lines that steer other objects and are never sewn themselves.
         if let Some(helper) = style.get("marker-start").filter(|v| v.contains("inkstitch-")) {
             let what = if helper.contains("guide-line") {
-                "guide lines, which bend the rows of a fill or a ripple,"
+                if node.parent_element().is_some_and(|g| g.children().any(|c| guide_of(c) == Some(node))) {
+                    return Ok(()); // it comes with its fill
+                }
+                "guide lines, which bend a ripple or belong to no fill,"
             } else if helper.contains("pattern") {
                 "pattern lines, which add needle points to other objects,"
             } else {
@@ -156,7 +168,15 @@ impl<'a> Reader<'a> {
             return Ok(());
         }
         if let (Some(d), None) = (path_data(node), node.attribute((INKSCAPE, "connection-start"))) {
+            let guide = guide_of(node).and_then(|g| parse(&path_data(g)?, outer.then(transform(g))).ok()?.into_iter().next());
+            self.guided = guide.is_some();
+            let before = self.objects.len();
             self.object(node, parse(&d, m)?, m, &style);
+            for o in self.objects[before..].iter_mut().filter(|o| o.kind == ObjectKind::Fill && guide.is_some()) {
+                o.guide = guide.as_ref().map(Path::text);
+                o.ext.get_mut("inkstitch").and_then(|e| e.remove("fill_method"));
+                o.ext.retain(|_, e| !e.is_empty());
+            }
         } else if node.tag_name().name() == "text" {
             self.warn("text-left-out", Severity::Lost, node.attribute("id"), "plain SVG text is not embroidery");
         } else if node.tag_name().name() == "use" && !self.is_command(node) {
@@ -201,7 +221,7 @@ impl<'a> Reader<'a> {
         let method = set.text(key).unwrap_or_default();
         const OTHERS: &str = "cross_stitch guided_fill linear_gradient_fill meander_fill tartan_fill \
                               ripple_stitch e_stitch zigzag";
-        if OTHERS.split_whitespace().any(|o| o == method) {
+        if OTHERS.split_whitespace().any(|o| o == method) && !(self.guided && method == "guided_fill") {
             self.once("special-stitch", Severity::Changed, format!("{method} is kept for Ink/Stitch only; other programs get a plain {plain}"));
         }
         if method == "ripple_stitch" && lines > 1 {

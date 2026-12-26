@@ -427,3 +427,24 @@ fn the_origin_says_where_the_design_is_on_the_hoop() {
     assert!(text.contains(r#"<symbol id="inkstitch_origin">"#) && text.contains(r#"width="35mm" height="35mm""#), "{text}");
     assert_eq!(plugin().read(&out).unwrap().hoop_center, Some([30.0, 30.0]));
 }
+
+#[test]
+fn rows_follow_their_guide_line_there_and_back() {
+    let d = tempfile::tempdir().unwrap();
+    let body = "<g><path id=\"b\" d=\"M 1,1 L 9,1 L 9,9 Z\" inkstitch:fill_method=\"guided_fill\" inkstitch:row_spacing_mm=\"1.5\"/>\
+         <path id=\"guide\" transform=\"translate(1,0)\" style=\"fill:none;marker-start:url(#inkstitch-guide-line-marker)\" d=\"M 0,0 C 1,3 2,6 9,9\"/></g>";
+    let doc = plugin().read(&svg(d.path(), body)).unwrap();
+    assert!(doc.warnings.is_empty(), "{:?}", doc.warnings);
+    let o = &doc.objects.as_ref().unwrap()[0];
+    assert!(o.guide.as_ref().unwrap().starts_with("M 1,0 C 2,3 "), "{:?}", o.guide);
+
+    let out = d.path().join("b.svg");
+    plugin().write(&doc, &out).unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains("<marker id=\"inkstitch-guide-line-marker\"") && text.contains("fill_method=\"guided_fill\""));
+    // rows this far apart show the way to the next one, so that goes around the edge
+    assert!(text.contains("underpath=\"false\""), "{text}");
+    let mut again = plugin().read(&out).unwrap().objects.unwrap();
+    again[0].ext = o.ext.clone();
+    assert_eq!(Some(again), doc.objects);
+}

@@ -254,6 +254,12 @@ fn object(o: &Object, [from, next]: [Option<Point>; 2], thread: &mut Thread, war
             satin::satin(column, s, under, [o.entry, o.exit], [from.or(o.entry), o.exit.or(next)], thread);
             true
         }
+        // Rows that follow a line come with the finished lines, if anybody knows them.
+        ObjectKind::Fill if o.guide.is_some() && o.objects.as_ref().is_some_and(|l| !l.is_empty()) => {
+            let lines = o.objects.iter().flatten().filter_map(|l| Some((first_line(l.path.as_deref()?)?.0, l.stitch.as_ref().unwrap_or(&plain))));
+            lines.filter(|l| sound(&l.0)).for_each(|(line, s)| run(&line, s, thread));
+            true
+        }
         ObjectKind::Fill => fill::fill(&o.areas, s, under, [o.entry, o.exit], from, thread),
         ObjectKind::Lettering | ObjectKind::Motif => false, // without the shapes that belong to it
     }

@@ -47,6 +47,8 @@ Schema: `crates/format/schema/embroidery-intent-v1.schema.json`. Example: `tests
   - `round`: circles or a spiral around the middle, cut off at the edge (circular fill in Ink/Stitch)
   - `bent`: from one end to the other, bending with the edge on both sides
   - missing: something else, see `ext`
+  `guide` instead: a line, and every row is a copy of it, moved over (guided fill in Ink/Stitch). If the source has the finished
+  lines, they are in `objects`; the core gives those to every writer that can't follow a line.
 - **run**: `path`, with `repeats` and `bean`.
 - **manual**: `points`, every one a needle point.
 - **lettering**: `text` (words, font, height, spacing, baseline) **and** `objects` with the finished shapes. A writer that has the font
@@ -90,6 +92,7 @@ Tried with at least one file each: read, sewn, passed on to another program and 
 | Rows that spread out | `spacing_mm` and `spacing_end_mm` | even rows, same amount of thread |
 | Rings, round and bent rows | `stitch.rows` | straight rows |
 | Motif | `motif` and the finished lines | the finished lines |
+| Rows that follow a line | `guide`, and the finished lines if they are known | the finished lines, or straight rows |
 | Color blend | `ext`; `thread` is its first color | one color |
 | Cross stitch, meander, tartan, ripple | `ext` | a plain fill or line |
 | Sequins, chenille | not yet | |

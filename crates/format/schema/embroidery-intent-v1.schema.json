@@ -68,6 +68,7 @@
         "rungs": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2, "maxItems": 2}},
         "closed": {"type": "boolean"},
         "areas": {"type": "array", "items": {"$ref": "#/$defs/area"}, "minItems": 1},
+        "guide": {"$ref": "#/$defs/path", "description": "Of a fill: every row is a copy of this line, moved over. objects holds the finished lines, if the source has them"},
         "path": {"$ref": "#/$defs/path"},
         "points": {"type": "array", "items": {"$ref": "#/$defs/point"}, "minItems": 2},
         "text": {"$ref": "#/$defs/text"},

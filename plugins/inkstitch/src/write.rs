@@ -11,6 +11,10 @@ use std::fmt::Write;
 const MARGIN: f64 = 5.0;
 /// A thread longer than this between two shapes shows, so it is cut.
 const LOOSE: f64 = 1.0;
+/// Rows farther apart than this don't cover what is below them.
+const OPEN: f64 = 0.8;
+/// What Ink/Stitch calls the mark that makes a line a guide.
+const GUIDE: &str = "inkstitch-guide-line-marker";
 
 struct Element<'a> {
     object: &'a Object,
@@ -95,6 +99,11 @@ pub fn draw(objects: &[Object], palette: &[Thread]) -> Result<Drawing, String> {
             }
         }
         let id = escape(&o.id);
+        // Ink/Stitch looks for the line that rows follow in the group of the fill.
+        let guide = o.guide.as_ref().filter(|_| o.kind == ObjectKind::Fill);
+        if guide.is_some() {
+            writeln!(body, "<g id=\"{id}_guided\">").unwrap();
+        }
         let color = o.thread.as_deref().and_then(|t| colors.get(t)).copied().unwrap_or("#000000");
         let blend = if o.kind == ObjectKind::Fill { gradient(o, &e.d, &id) } else { None };
         let color = if let Some(defs) = blend {
@@ -108,6 +117,13 @@ pub fn draw(objects: &[Object], palette: &[Thread]) -> Result<Drawing, String> {
             write!(body, " inkstitch:{k}=\"{}\"", escape(v)).unwrap();
         }
         writeln!(body, " d=\"{}\"/>", e.d).unwrap();
+        if let Some(d) = guide {
+            if !symbols.contains(&GUIDE) {
+                symbols.push(GUIDE);
+            }
+            let style = format!("fill:none;stroke:#000000;stroke-width:0.2;marker-start:url(#{GUIDE})");
+            writeln!(body, "<path id=\"{id}_guide\" style=\"{style}\" d=\"{d}\"/>\n</g>").unwrap();
+        }
         for (symbol, place) in [("inkstitch_starting_point", o.entry), ("inkstitch_ending_point", o.exit)] {
             let Some([x, y]) = place else { continue };
             if !symbols.contains(&symbol) {
@@ -156,7 +172,7 @@ pub fn page<'a>(drawings: impl Iterator<Item = &'a Drawing>, view: [f64; 4], ext
     symbols.dedup();
     let defs: String = symbols
         .iter()
-        .map(|s| format!("<symbol id=\"{s}\"><circle r=\"1\" style=\"fill:none;stroke:#000000;stroke-width:0.2\"/></symbol>"))
+        .map(|s| if *s == GUIDE { format!("<marker id=\"{s}\" refX=\"5\" refY=\"5\" orient=\"auto\"><circle cx=\"5\" cy=\"5\" r=\"4\" style=\"fill:none;stroke:#000000\"/></marker>") } else { format!("<symbol id=\"{s}\"><circle r=\"1\" style=\"fill:none;stroke:#000000;stroke-width:0.2\"/></symbol>") })
         .collect();
     let [x, y, w, h] = view;
     format!(
@@ -396,6 +412,13 @@ impl Element<'_> {
             }
             Some(Rows::Straight) | None => None,
         };
+        if self.object.guide.is_some() {
+            self.set.insert("fill_method".into(), "guided_fill".into());
+            // Through rows this far apart one would see the way to the next one, so it goes around the edge.
+            if s.spacing_mm.as_ref().and_then(Size::value).is_some_and(|v| v > OPEN) {
+                self.flag("underpath", false);
+            }
+        }
         self.size("max_stitch_length_mm", "stitch length", &s.length_mm, None);
         self.put("staggers", s.stagger.map(f64::from));
         self.pull(s);

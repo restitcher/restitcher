@@ -16,7 +16,8 @@ const INFO: &str = concat!(r#"{
   "name": "Ink/Stitch",
   "extensions": [".svg", "font.json", "font.json.xz"],
   "reads": {"design": ["satin", "fill", "run", "manual"], "font": ["satin", "fill", "run", "manual"]},
-  "writes": {"design": ["satin", "fill", "run", "manual"], "font": ["satin", "fill", "run", "manual"]}
+  "writes": {"design": ["satin", "fill", "run", "manual"], "font": ["satin", "fill", "run", "manual"]},
+  "guides": true
 }"#);
 
 fn is_font(file: &Path) -> bool {

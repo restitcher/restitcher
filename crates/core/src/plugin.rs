@@ -39,6 +39,9 @@ pub struct Info {
     /// What it writes; empty = read-only.
     #[serde(default)]
     pub writes: BTreeMap<Kind, Vec<ObjectKind>>,
+    /// Its fills can have a line that the rows follow. Other writers get the finished lines instead.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub guides: bool,
 }
 
 /// How a built-in plugin is asked: the words a program would get, and what it would get on its standard input.

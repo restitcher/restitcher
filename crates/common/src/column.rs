@@ -211,6 +211,9 @@ pub fn column(area: &Area, given: &[[Point; 2]]) -> Option<([String; 2], Lines)>
     Some(([line(&a).text(), line(&b).text()], lines))
 }
 
+/// Two points this close are one, in mm.
+const CLOSED: f64 = 0.01;
+
 /// A satin whose stitches end somewhere else than on its sides: `beyond` gives, for the width at a place, how far past the first and the
 /// second side (less than 0: before it). For programs that can't say that, the sides themselves move.
 pub fn moved(rails: &[String; 2], rungs: &[[Point; 2]], beyond: impl Fn(f64) -> [f64; 2]) -> Option<([String; 2], Lines)> {
@@ -233,7 +236,19 @@ pub fn moved(rails: &[String; 2], rungs: &[[Point; 2]], beyond: impl Fn(f64) -> 
     };
     // Between two lines across, both sides are walked evenly.
     let mut at_rungs: Vec<[f64; 2]> = rungs.iter().map(|r| on_rails(r, &a, &b)).map(|r| [along(r[0], &a), along(r[1], &b)]).collect();
+    // On a ring the end is the start. A line there would else be at the start of one side and at the end of the other.
+    let ring = [&a, &b].iter().all(|s| s.len() > 2 && far(s[0], s[s.len() - 1]) < CLOSED);
+    if ring {
+        at_rungs.iter_mut().for_each(|r| *r = [if la - r[0] < CLOSED { 0.0 } else { r[0] }, if lb - r[1] < CLOSED { 0.0 } else { r[1] }]);
+    }
     at_rungs.sort_by(|x, y| (x[0] / la + x[1] / lb).total_cmp(&(y[0] / la + y[1] / lb)));
+    // Lines that cross can't all be right, and the sides would go back over themselves.
+    let mut last = [0.0; 2];
+    at_rungs.retain(|r| {
+        let on = r[0] >= last[0] - 1e-6 && r[1] >= last[1] - 1e-6;
+        last = if on { *r } else { last };
+        on
+    });
     let stops: Vec<[f64; 2]> = std::iter::once([0.0; 2]).chain(at_rungs.iter().copied()).chain([[la, lb]]).collect();
     let mut out: Lines = vec![];
     for w in stops.windows(2) {
@@ -305,5 +320,20 @@ mod tests {
         assert!(sides("M 0,0 L 10,0 L 10,10 L 0,10 Z", &[]).is_none());
         assert!(sides("M 0,0 L 30,0 L 30,20 L 0,20 Z", &["M 2,2 L 6,2 L 6,6 L 2,6 Z"]).is_none());
         assert!(sides("M 0,0 L 9,0 L 9,8 L 12,18 L 9,18 L 6,8 L 3,8 L 3,18 L 0,18 Z", &["M 3,2 L 6,2 L 6,6 L 3,6 Z"]).is_none()); // R
+    }
+
+    #[test]
+    fn a_wider_ring_goes_around_once() {
+        // The inner side starts a hair after the line across, so on that side the line lies at the end.
+        let circle = |r: f64, from: f64| -> String {
+            let p: Vec<Point> = (0..=36).map(|k| (f64::from(k % 36) * 10.0 + from).to_radians()).map(|t| [r * t.cos(), r * t.sin()]).collect();
+            line(&p).text()
+        };
+        let (outer, inner) = (circle(10.0, 0.0), circle(7.0, 0.03));
+        let rungs = [[[10.0, 0.0], [7.0, 0.0]], [[0.0, 10.0], [0.0, 7.0]], [[-10.0, 0.0], [-7.0, 0.0]]];
+        let (sides, lines) = moved(&[outer, inner], &rungs, |_| [0.1, 0.1]).unwrap();
+        let long = sides.map(|d| length(&parse(&d, Matrix::scale(1.0, 1.0)).unwrap()[0].points()));
+        assert!((long[0] - 63.4).abs() < 0.5 && (long[1] - 43.3).abs() < 0.5, "{long:?}");
+        assert_eq!(lines.len(), 3);
     }
 }

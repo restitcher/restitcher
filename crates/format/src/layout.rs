@@ -128,7 +128,7 @@ pub(crate) fn move_object(o: &mut Object, k: f64, by: Point) -> Result<(), Strin
         Ok(())
     };
     let area = |a: &mut Area| std::iter::once(&mut a.outline).chain(&mut a.holes).try_for_each(&path);
-    o.rails.iter_mut().flatten().chain(&mut o.center).chain(&mut o.path).try_for_each(&path)?;
+    o.rails.iter_mut().flatten().chain(&mut o.center).chain(&mut o.path).chain(&mut o.guide).try_for_each(&path)?;
     o.areas.iter_mut().chain(&mut o.outline).try_for_each(area)?;
     o.rungs.iter_mut().flatten().chain(&mut o.points).chain(&mut o.entry).chain(&mut o.exit).for_each(|p| *p = point(*p));
     o.width_mm = o.width_mm.map(|w| r(w * k));
