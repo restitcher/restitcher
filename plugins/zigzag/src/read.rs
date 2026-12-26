@@ -12,6 +12,8 @@ pub const SETTINGS: [&str; 2] = ["data-zigzag", "data-threadline"];
 pub const GUIDES: &str = "data-zigzag-satin";
 /// The shape before what others cover was cut away.
 pub const WHOLE: &str = "whole";
+/// Where the middle of the hoop is on the drawing, in tenths of a millimetre. ZigZag puts a design without it in the middle.
+pub const PLACE: &str = "data-zigzag-hoop-origin";
 const INK: &str = "http://inkstitch.org/namespace";
 
 /// Is this drawing meant for ZigZag? It says so itself once it was saved there. Before that only the names of the shapes do.
@@ -90,7 +92,18 @@ pub fn read(svg: &str) -> Result<Document, String> {
         r.uncover(&mut items);
     }
     r.doc.objects = Some(items.into_iter().map(|i| i.object).collect());
+    if let Some(hoop) = root.attribute(PLACE).and_then(place) {
+        plugin_common::place::put(&mut r.doc, hoop)?;
+    }
     Ok(r.doc)
+}
+
+fn place(said: &str) -> Option<Point> {
+    let mut all = said.split_whitespace().map(|v| v.parse::<f64>().ok().filter(|v| v.is_finite()));
+    match said {
+        "true" => Some([0.0; 2]), // for a short time it only said that there is a place, on ZigZag's own page around 0,0
+        _ => Some([all.next()?? / 10.0, all.next()?? / 10.0]),
+    }
 }
 
 /// ZigZag sews what it can in the thread that is on the machine: a shape comes earlier unless it lies on something not sewn yet.

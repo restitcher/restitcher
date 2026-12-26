@@ -222,25 +222,30 @@ fn nothing_changes_on_the_way_back() {
     assert_eq!((ids(&doc), codes(&doc.warnings)), (vec!["plate", "stem", "leaf"], vec![]));
 }
 
+/// Only a design that was put somewhere on purpose isn't in the middle of the hoop.
 #[test]
-fn a_design_from_elsewhere_lies_in_the_middle_of_the_hoop() {
+fn a_design_is_in_the_middle_of_the_hoop_or_where_it_was_put() {
     let middle = |root: &Value| {
         let all: Vec<Vec<f64>> = root["log"].as_array().unwrap().iter().filter_map(|e| serde_json::from_value(e["payload"]["bounding_box"].clone()).ok()).collect();
         let edge = |i: usize, f: fn(f64, f64) -> f64| all.iter().map(|b| b[i]).reduce(f).unwrap();
         [(edge(0, f64::min) + edge(2, f64::max)) / 2.0, (edge(1, f64::min) + edge(3, f64::max)) / 2.0]
     };
+    let near = |a: [f64; 2], b: [f64; 2]| (0..2).all(|i| (a[i] - b[i]).abs() <= 0.051);
     let mut doc = read(&[square("a", 40.0), square("b", 61.04)]);
     let own = write(&doc).0;
-    assert!((middle(&own)[0] - 54.52).abs() < 0.01, "its own designs stay in their place: {:?}", middle(&own));
-    for format in ["inkstitch-svg", "vemb-font"] {
-        doc.source.format = format.into();
-        let moved = write(&doc).0;
-        assert!(middle(&moved).iter().all(|v| v.abs() <= 0.051), "{format}: {:?}", middle(&moved));
-        // Moved as a whole, and not turned: the same distance, size and angle.
-        let of = |root: &Value, i: usize, k: usize| root["log"][i]["payload"]["bounding_box"][k].as_f64().unwrap();
-        for k in 0..4 {
-            assert!(((of(&own, 1, k) - of(&own, 0, k)) - (of(&moved, 1, k) - of(&moved, 0, k))).abs() < 1e-3);
-        }
-        assert_eq!(moved["log"][0]["payload"]["fillParams"]["angle"], own["log"][0]["payload"]["fillParams"]["angle"]);
+    assert_eq!(doc.hoop_center, Some([0.0, 0.0]));
+    assert!(near(middle(&own), [54.52, 4.0]), "{:?}", middle(&own));
+    // The same design from a program that has the middle of the hoop elsewhere: 14.52 mm to the left of the design, 6 mm below it. y points up here.
+    doc.hoop_center = Some([40.0, 2.0]);
+    assert!(near(middle(&write(&doc).0), [14.52, 6.0]));
+    doc.hoop_center = None;
+    let moved = write(&doc).0;
+    assert!(near(middle(&moved), [0.0, 0.0]), "{:?}", middle(&moved));
+    // Moved as a whole, and not turned: the same distance, size and angle.
+    let of = |root: &Value, i: usize, k: usize| root["log"][i]["payload"]["bounding_box"][k].as_f64().unwrap();
+    for k in 0..4 {
+        assert!(((of(&own, 1, k) - of(&own, 0, k)) - (of(&moved, 1, k) - of(&moved, 0, k))).abs() < 1e-3);
     }
+    assert_eq!(moved["log"][0]["payload"]["fillParams"]["angle"], own["log"][0]["payload"]["fillParams"]["angle"]);
+    assert_eq!(read(&[square("a", -4.0)]).hoop_center, Some([0.0, 0.0]), "4 mm up");
 }

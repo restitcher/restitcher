@@ -2,7 +2,7 @@ use plugin_common::column::column;
 use plugin_common::overlap::{area, gap, ground, pieces, Shapes};
 use plugin_common::pairs::needed;
 use plugin_common::geometry::{at, frame, apart, length, longer, parse, round2, round, settled, touches, Matrix};
-use crate::read::{INK, PARALLEL, PATTERNS};
+use crate::read::{INK, ORIGIN, PARALLEL, PATTERNS};
 use plugin_common::svg::{escape, INKSCAPE, SODIPODI, XLINK};
 use embroidery_intent::*;
 use std::collections::{BTreeMap, HashMap};
@@ -168,8 +168,14 @@ pub fn page<'a>(drawings: impl Iterator<Item = &'a Drawing>, view: [f64; 4], ext
 }
 
 pub fn write(doc: &Document) -> Result<(String, Vec<Warning>), String> {
-    let drawing = draw(doc.objects.as_deref().unwrap_or_default(), &doc.palette)?;
-    let Drawing { low, high, .. } = drawing;
+    let mut drawing = draw(doc.objects.as_deref().unwrap_or_default(), &doc.palette)?;
+    let Drawing { mut low, mut high, .. } = drawing;
+    if let Some(hoop) = doc.hoop_center {
+        drawing.symbols.push(ORIGIN);
+        drawing.body += &format!("<use id=\"{ORIGIN}_1\" xlink:href=\"#{ORIGIN}\" x=\"{}\" y=\"{}\"/>\n", hoop[0], hoop[1]);
+        // The symbol is on the page too.
+        (low, high) = ([0, 1].map(|i| low[i].min(hoop[i])), [0, 1].map(|i| high[i].max(hoop[i])));
+    }
     // Ink/Stitch lines fill rows up with the corner of the page, so the corner only moves if it has to.
     let [x, y] = low.map(|v| if v < 0.0 { round(v - MARGIN) } else { 0.0 });
     let (w, h) = (round(high[0] + MARGIN - x), round(high[1] + MARGIN - y));

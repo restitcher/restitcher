@@ -406,3 +406,24 @@ fn rungs_on_the_seam_of_a_ring_are_left_out() {
     assert_eq!(count(&format!("{seam} M 30,10 L 26,14 M 30,30 L 26,26 {seam}")), (4, 2));
     assert_eq!(count(seam), (1, 1));
 }
+
+/// Ink/Stitch puts a design in the middle of the hoop, unless its "origin" symbol says where the middle is.
+#[test]
+fn the_origin_says_where_the_design_is_on_the_hoop() {
+    let d = tempfile::tempdir().unwrap();
+    let body = r##"<path id="a" style="fill:#c00" d="M 10,10 H 20 V 20 H 10 Z"/>"##;
+    let mark = |x: f64| format!(r##"<g transform="translate(5,0)"><use xmlns:xlink="http://www.w3.org/1999/xlink" xlink:href="#inkstitch_origin" x="{x}" y="30"/></g>"##);
+    let read = |marks: &str| plugin().read(&svg(d.path(), &format!("{body}{marks}"))).unwrap();
+    assert_eq!(read("").hoop_center, None);
+    let doc = read(&mark(25.0));
+    assert_eq!((doc.hoop_center, doc.objects.as_ref().unwrap().len()), (Some([30.0, 30.0]), 1));
+    // Two of them are an error in Ink/Stitch.
+    let two = read(&(mark(25.0) + &mark(5.0)));
+    assert_eq!((two.hoop_center, two.warnings[0].code.as_str()), (None, "place-unclear"));
+
+    let out = d.path().join("out.svg");
+    plugin().write(&doc, &out).unwrap();
+    let text = std::fs::read_to_string(&out).unwrap();
+    assert!(text.contains(r#"<symbol id="inkstitch_origin">"#) && text.contains(r#"width="35mm" height="35mm""#), "{text}");
+    assert_eq!(plugin().read(&out).unwrap().hoop_center, Some([30.0, 30.0]));
+}

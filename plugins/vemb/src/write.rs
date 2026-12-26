@@ -3,6 +3,7 @@ use embroidery_intent::*;
 use plugin_common::column::moved;
 use plugin_common::overlap::{gap, ground};
 use plugin_common::pairs::paired;
+use plugin_common::place::hoop;
 use plugin_common::geometry::{self, at, length, parse, round, Matrix, Path};
 use serde_json::{json, Map, Value};
 use std::collections::{HashMap, HashSet};
@@ -40,27 +41,11 @@ struct Writer<'a> {
     own: bool,
 }
 
-/// The middle of the hoop is at 0,0 here. Other programs count from a corner of the page, and then the design would be beside the hoop.
-/// Moved by whole tenths of a millimetre.
-fn centered(doc: &Document) -> Result<Document, String> {
-    let mut doc = doc.clone();
-    let mut all: Vec<Point> = vec![];
-    for o in doc.walk() {
-        let areas = o.areas.iter().chain(&o.outline).map(|a| &a.outline);
-        for d in areas.chain(o.rails.iter().flatten()).chain(&o.center).chain(&o.path) {
-            all.extend(paths(d)?.iter().flat_map(Path::points));
-        }
-        all.extend(&o.points);
-    }
-    let edge = |i: usize, f: fn(f64, f64) -> f64| all.iter().map(|p| p[i]).reduce(f).unwrap_or(0.0);
-    doc.shift([0, 1].map(|i| -((edge(i, f64::min) + edge(i, f64::max)) * 5.0).round() / 10.0))?;
-    Ok(doc)
-}
-
 pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
-    // Its own designs stay where they were put; words from its fonts were put nowhere yet.
-    let moved = if doc.source.format == "vemb" { None } else { Some(centered(doc)?) };
-    let doc = moved.as_ref().unwrap_or(doc);
+    // The middle of the hoop is at 0,0 here. Others count from a corner of the page, and then the design would be beside the hoop.
+    let mut moved = doc.clone();
+    moved.shift(hoop(doc)?.map(|v| -v))?;
+    let doc = &moved;
     let objects: Vec<&Object> = doc.objects.iter().flatten().collect();
     let none = Object::default();
     let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: &none, kept: doc.ext.get("vemb"), own: doc.source.format.starts_with("vemb") };

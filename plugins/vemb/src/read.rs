@@ -66,6 +66,7 @@ pub fn read(root: &Value) -> Result<Document, String> {
     }
     r.connect(&mut objects);
     r.doc.objects = Some(objects);
+    plugin_common::place::put(&mut r.doc, [0.0; 2])?;
     Ok(r.doc)
 }
 

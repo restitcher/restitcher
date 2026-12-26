@@ -53,6 +53,13 @@ pub struct Reader<'a> {
     commands: HashMap<&'a str, Vec<(String, Point)>>,
 }
 
+pub const ORIGIN: &str = "inkstitch_origin";
+
+/// The symbol a `use` shows.
+fn link<'a>(n: Node<'a, 'a>) -> &'a str {
+    n.attribute((XLINK, "href")).or(n.attribute("href")).unwrap_or_default().trim_start_matches('#')
+}
+
 pub fn read(svg: &str) -> Result<Document, String> {
     let xml = open(svg)?;
     let root = xml.root_element();
@@ -65,7 +72,11 @@ pub fn read(svg: &str) -> Result<Document, String> {
     }
     let page = r.page;
     r.walk(root, page, &style)?;
+    let hoop = r.origin(root);
     r.doc.objects = Some(r.objects);
+    if let Some(hoop) = hoop {
+        plugin_common::place::put(&mut r.doc, hoop)?;
+    }
     Ok(r.doc)
 }
 
@@ -91,6 +102,25 @@ impl<'a> Reader<'a> {
         self.doc.warnings.push(Warning::new(code, severity, object, message));
     }
 
+    /// The symbol that says where the middle of the hoop is. Without it Ink/Stitch puts the design in the middle, and it takes only one.
+    fn origin(&mut self, root: Node<'a, 'a>) -> Option<Point> {
+        let mut all = root.descendants().filter(|n| n.tag_name().name() == "use" && link(*n) == ORIGIN);
+        let first = all.next()?;
+        if all.next().is_some() {
+            self.warn("place-unclear", Severity::Changed, None, "there is more than one origin, so the design goes to the middle of the hoop");
+            return None;
+        }
+        Some(self.spot(first))
+    }
+
+    /// Where a symbol is.
+    fn spot(&self, symbol: Node<'a, 'a>) -> Point {
+        let num = |k| symbol.attribute(k).and_then(|v: &str| v.parse().ok()).unwrap_or(0.0);
+        let outer: Vec<Node> = symbol.ancestors().filter(|n| n.is_element()).collect();
+        let m = outer.iter().rev().fold(self.page, |m, n| m.then(transform(*n)));
+        round2(m.apply(num("x"), num("y")))
+    }
+
     fn find_commands(&mut self, root: Node<'a, 'a>) {
         let uses: HashMap<&str, Node> =
             root.descendants().filter(|n| n.has_tag_name("use") || n.tag_name().name() == "use").filter_map(|n| Some((n.attribute("id")?, n))).collect();
@@ -99,11 +129,8 @@ impl<'a> Reader<'a> {
             let (Some(a), Some(b)) = (end("connection-start"), end("connection-end")) else { continue };
             let (symbol, target) = if uses.contains_key(a) { (a, b) } else { (b, a) };
             let Some(u) = uses.get(symbol) else { continue };
-            let href = u.attribute((XLINK, "href")).or(u.attribute("href")).unwrap_or_default().trim_start_matches('#');
-            let num = |k| u.attribute(k).and_then(|v: &str| v.parse().ok()).unwrap_or(0.0);
-            let outer: Vec<Node> = u.ancestors().filter(|n| n.is_element()).collect();
-            let m = outer.iter().rev().fold(self.page, |m, n| m.then(transform(*n)));
-            self.commands.entry(target).or_default().push((href.to_string(), round2(m.apply(num("x"), num("y")))));
+            let spot = self.spot(*u);
+            self.commands.entry(target).or_default().push((link(*u).to_string(), spot));
         }
     }
 

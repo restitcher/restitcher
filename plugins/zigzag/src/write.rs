@@ -1,4 +1,4 @@
-use crate::read::{width, GUIDES, SETTINGS, WHOLE};
+use crate::read::{width, GUIDES, PLACE, SETTINGS, WHOLE};
 use crate::tokens::{setting, Fabric, Set};
 use embroidery_intent::*;
 use plugin_common::column::moved;
@@ -105,9 +105,10 @@ pub fn write(doc: &Document) -> Result<(String, Vec<Warning>), String> {
         },
         str::to_string,
     );
+    let place = doc.hoop_center.map(|p| format!(" {PLACE}=\"{} {}\"", round(p[0] * 10.0), round(p[1] * 10.0))).unwrap_or_default();
     let svg = format!(
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"{w}mm\" height=\"{h}mm\" \
-         viewBox=\"{x} {y} {w} {h}\" {}=\"{}\">\n{body}</svg>\n",
+         viewBox=\"{x} {y} {w} {h}\" {}=\"{}\"{place}>\n{body}</svg>\n",
         SETTINGS[0],
         escape(&settings)
     );

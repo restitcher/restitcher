@@ -224,3 +224,25 @@ fn converts_through_the_core() {
     let r = convert(&p, &sample(), &p, &d.path().join("b.zigzag.svg"), Allow::default()).unwrap();
     assert_eq!(r.objects.values().sum::<usize>(), 9);
 }
+
+/// ZigZag puts a design in the middle of the hoop, unless the drawing says where the middle is, in tenths of a millimetre.
+#[test]
+fn a_moved_design_stays_where_it_was_on_the_hoop() {
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("a.svg");
+    let read = |said: &str| {
+        let shape = r##"<path id="a_fill" fill="#cc0000" d="M10 10H20V20H10Z"/>"##;
+        std::fs::write(&file, format!("<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"50mm\" height=\"50mm\" viewBox=\"0 0 50 50\" data-zigzag=\"fabric=knit\" {said}>{shape}</svg>")).unwrap();
+        plugin().read(&file).unwrap()
+    };
+    assert_eq!(read("").hoop_center, None);
+    assert_eq!(read("data-zigzag-hoop-origin=\"150 150\"").hoop_center, None, "that is the middle of the design");
+    assert_eq!(read("data-zigzag-hoop-origin=\"nonsense\"").hoop_center, None);
+    assert_eq!(read("data-zigzag-hoop-origin=\"true\"").hoop_center, Some([0.0, 0.0]));
+    let doc = read("data-zigzag-hoop-origin=\"-50 200\"");
+    assert_eq!(doc.hoop_center, Some([-5.0, 20.0]));
+    let out = d.path().join("out.svg");
+    plugin().write(&doc, &out).unwrap();
+    assert!(std::fs::read_to_string(&out).unwrap().contains("data-zigzag-hoop-origin=\"-50 200\""));
+    assert_eq!(plugin().read(&out).unwrap().hoop_center, doc.hoop_center);
+}
