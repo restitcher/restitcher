@@ -13,6 +13,9 @@ Afterwards it says what was changed or left out. The file you opened is never to
 
 **More formats:** drop a plugin on the same window and say yes. [Find plugins here](https://github.com/topics/restitcher-plugin).
 
+**New versions:** once a day the app looks whether there is one. It installs nothing before you press Update, and it says nothing about you; the switch is
+under Formats.
+
 **Something look wrong?** Press that button in the app. It shows what it will send, and sends nothing until you say so. [What happens to a report](reports/README.md).
 
 **In a terminal:**
@@ -44,6 +47,7 @@ Other formats are added as [plugins](docs/PLUGINS.md), some of them in repositor
 - `crates/core`: runs plugins and makes the report; knows no embroidery program
 - `crates/cli`: the `restitcher` command
 - `crates/app`: the window, on top of the same core
+- `crates/update`: looks for new versions and puts them in place
 - `crates/web`, `web`: the same window as a web page, with the three plugins built in. A design stays in the browser
 - `crates/common`: what the plugins share
 - `crates/sew`: makes stitches from shapes and settings, for formats that keep the stitches in the file
@@ -56,9 +60,13 @@ Build and test: `cargo test --workspace`. Every change is tested on Linux and Wi
 
 - **macOS:** `xattr -dr com.apple.quarantine FOLDER` on the unpacked folder.
 - **Windows:** "More info", then "Run anyway".
+- An update from inside the app is checked against our signature, so there is no warning.
 - `SHA256SUMS.txt` on the release page shows whether a download arrived intact. If you'd rather not trust it, build it yourself.
 
 A new release: change the version in `Cargo.toml`, run `cargo check`, write `.github/release-notes.md`, commit, push the tag `vVERSION`. It becomes a draft; add the macOS download, built on a Mac, then read it over and publish.
+Apps in use hear of it when the release also has `updates.json` and `updates.json.sig`: the newest versions with their sizes and SHA-256, signed with a key
+that isn't in this repository. `crates/update` says what it holds, and `cargo run -p restitcher-update --example updates -- check LIST FOLDER` whether the
+app would take it.
 The same tag puts the web page online if GitHub Pages is switched on.
 
 Licensed under [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), whichever you prefer. Contributions are under the same terms. Please don't

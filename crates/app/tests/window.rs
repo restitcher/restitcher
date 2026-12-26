@@ -4,6 +4,9 @@
 mod page;
 #[path = "window/report.rs"]
 mod report;
+#[cfg(unix)] // the programs in there are scripts
+#[path = "window/update.rs"]
+mod update;
 
 use eframe::egui::{vec2, Event, Key, Theme};
 use egui_kittest::{kittest::{NodeT, Queryable}, Harness};

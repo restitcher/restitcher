@@ -1,4 +1,5 @@
-//! What a problem report holds, and the only place in Restitcher that uses the network: `send`, when a person presses Send.
+//! What a problem report holds, and `send`, which sends it when a person presses Send. The only other thing in Restitcher that uses the network is the look
+//! for new versions (`crates/update`), and that one sends nothing.
 
 use eframe::egui::{Color32, ColorImage};
 use plugin_common::{files, png::png};

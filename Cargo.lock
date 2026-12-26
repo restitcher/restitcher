@@ -3089,7 +3089,9 @@ dependencies = [
  "restitcher-plugin-inkstitch",
  "restitcher-plugin-vemb",
  "restitcher-plugin-zigzag",
+ "restitcher-update",
  "rfd",
+ "ring",
  "serde",
  "serde_json",
  "tempfile",
@@ -3144,6 +3146,20 @@ dependencies = [
  "roxmltree",
  "serde_json",
  "tempfile",
+]
+
+[[package]]
+name = "restitcher-update"
+version = "0.4.0"
+dependencies = [
+ "miniz_oxide 0.8.9",
+ "plugin-common",
+ "restitcher-core",
+ "ring",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "ureq",
 ]
 
 [[package]]

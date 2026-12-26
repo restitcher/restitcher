@@ -4,6 +4,8 @@ mod drawing;
 mod form;
 mod look;
 mod report;
+#[cfg_attr(target_arch = "wasm32", path = "no_update.rs")]
+mod update;
 pub mod web;
 
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Ui};
@@ -17,6 +19,7 @@ use restitcher_core::{choose, deliver, fit, Allow, Error};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{channel, Receiver, Sender};
+pub use update::Updates;
 use web::{Door, File, Job, Page, Web};
 use web_time::Instant;
 
@@ -65,11 +68,21 @@ enum Step {
     Busy(&'static str, Instant),
     Opened(Box<Opened>),
     Saved { file: PathBuf, format: String, notes: Vec<(Severity, String)> },
-    Trouble { title: String, text: String, plugin_may_help: bool },
+    Trouble { title: String, text: String, help: Help },
     /// Not started yet: a plugin is a program, so the user says yes first.
     NewPlugin(PathBuf),
     Formats(Option<String>),
     Report(Box<Form>),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Update(update::Screen),
+}
+
+/// Where else to go when something didn't work.
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+enum Help {
+    Nothing,
+    Plugins,
+    Download,
 }
 
 enum News {
@@ -79,6 +92,8 @@ enum News {
     /// From a web page.
     Files(Vec<File>),
     Done(Option<Vec<u8>>),
+    #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
+    Update(update::Told),
 }
 
 pub struct App {
@@ -97,6 +112,8 @@ pub struct App {
     ctx: egui::Context,
     /// Set if this is a web page. Then there are no other windows, no plugins to add and nothing to wait for.
     web: Option<Web>,
+    /// `None`: it never looks for new versions.
+    updates: Option<Updates>,
 }
 
 impl App {
@@ -131,6 +148,7 @@ impl App {
             news: channel(),
             ctx: ctx.clone(),
             web: None,
+            updates: None,
         }
     }
 
@@ -244,7 +262,7 @@ impl App {
 
     /// Then a new design would throw away what was written, or come in between.
     fn is_busy(&self) -> bool {
-        matches!(self.step, Step::Busy(..) | Step::Report(_))
+        matches!(self.step, Step::Busy(..) | Step::Report(_) | Step::Update(_))
     }
 
     fn listen(&mut self) {
@@ -263,6 +281,7 @@ impl App {
             };
             match news {
                 News::Files(_) | News::Done(_) => {}
+                News::Update(told) => self.hear(told),
                 News::Step(step) => {
                     if let Step::Opened(o) = &step {
                         self.case = Case { file: Some(o.file.clone()), from: Some(o.from.clone()), is_font: o.doc.font.is_some(), ..Default::default() };
@@ -278,6 +297,7 @@ impl App {
                 News::Plugins(list, broken, added) => {
                     self.plugins = Some(list);
                     self.broken = broken.iter().map(ToString::to_string).collect();
+                    self.see_what_is_new();
                     if added.is_some() {
                         self.step = Step::Formats(added);
                     }
@@ -338,7 +358,10 @@ fn busy(what: &'static str) -> Step {
 }
 
 fn trouble(title: &str, text: String) -> Step {
-    Step::Trouble { title: title.into(), text, plugin_may_help: false }
+    trouble_with(title, text, Help::Nothing)
+}
+fn trouble_with(title: &str, text: String, help: Help) -> Step {
+    Step::Trouble { title: title.into(), text, help }
 }
 
 fn read(plugins: &[Plugin], file: PathBuf) -> Step {
@@ -348,7 +371,7 @@ fn read(plugins: &[Plugin], file: PathBuf) -> Step {
     if !plugins.iter().any(|p| p.info.extensions.iter().any(|e| name.ends_with(&e.to_lowercase()))) {
         let kind = file.extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or("This kind of file".into());
         let text = format!("{kind} can't be opened yet. Maybe there is a plugin for it.");
-        return Step::Trouble { title: "New to me".into(), text, plugin_may_help: true };
+        return trouble_with("New to me", text, Help::Plugins);
     }
     let result = choose(plugins, &file, None, true).and_then(|p| Ok((p, p.read(&file)?)));
     let (from, doc) = match result {
@@ -362,7 +385,7 @@ fn read(plugins: &[Plugin], file: PathBuf) -> Step {
     if writers.is_empty() {
         let what = if doc.font.is_some() { "font" } else { "design" };
         let text = format!("This is a {what} for {}. None of your other formats can save a {what}; maybe there is a plugin that can.", from.info.name);
-        return Step::Trouble { title: "Nowhere to go".into(), text, plugin_may_help: true };
+        return trouble_with("Nowhere to go", text, Help::Plugins);
     }
     let choices = writers.into_iter().map(|p| (p.clone(), left_out(&doc, p))).collect();
     let show = drawing::sample(&doc);
@@ -474,8 +497,8 @@ impl eframe::App for App {
                 press = saved(ui, page, file, format, notes, in_page, can_report);
                 None
             }
-            Step::Trouble { title, text, plugin_may_help } => {
-                press = sorry(ui, page, title, text, plugin_may_help.then_some(in_page), can_report);
+            Step::Trouble { title, text, help } => {
+                press = sorry(ui, page, title, text, *help, in_page, can_report);
                 None
             }
             Step::Report(form) => {
@@ -496,6 +519,7 @@ impl eframe::App for App {
                 None => None,
             },
             Step::Formats(_) => self.formats(ui, page, frame),
+            Step::Update(_) => self.show_update(ui, page),
         };
         if let Some(step) = next {
             self.step = step;
@@ -555,6 +579,7 @@ enum Press {
 impl App {
     fn start(&mut self, ui: &mut Ui, page: Rect, frame: &eframe::Frame) -> Option<Step> {
         let mut drop = page;
+        drop.min.y += self.strip(ui, page);
         drop.max.y -= 62.0;
         shape(ui, drop, 56.0, PEACH);
         let c = drop.center();
@@ -584,8 +609,9 @@ impl App {
         next.map(|file| self.opening(file))
     }
 
-    fn formats(&self, ui: &mut Ui, page: Rect, frame: &eframe::Frame) -> Option<Step> {
+    fn formats(&mut self, ui: &mut Ui, page: Rect, frame: &eframe::Frame) -> Option<Step> {
         let Step::Formats(news) = &self.step else { return None };
+        let news = news.clone();
         if icon(ui, page.left_top() + vec2(20.0, 20.0), "Back", Icon::Back, LILAC) {
             return Some(Step::Start);
         }
@@ -598,7 +624,7 @@ impl App {
             if let Some(text) = news {
                 let (r, _) = ui.allocate_exact_size(vec2(list.width(), 52.0), egui::Sense::hover());
                 shape(ui, r, 26.0, CORAL);
-                say_short(ui, r.shrink2(vec2(20.0, 0.0)), text, 17.0, true, INK);
+                say_short(ui, r.shrink2(vec2(20.0, 0.0)), &text, 17.0, true, INK);
             }
             // the ones the user added first: a new one shouldn't have to be looked for
             let mine = |p: &Plugin| self.folder.as_deref().zip(p.program.parent()).is_some_and(|(f, at)| same(f, at));
@@ -627,6 +653,7 @@ impl App {
                 shape(ui, r, 26.0, PINK);
                 ui.painter().galley(r.min + vec2(26.0, 14.0), galley, INK);
             }
+            self.update_row(ui, list.width());
         });
         if let (Some(id), Some(folder)) = (gone, self.folder.clone()) {
             self.work(move || match plugin::remove(&id, &folder) {
@@ -778,8 +805,7 @@ fn saved(ui: &mut Ui, page: Rect, file: &Path, format: &str, notes: &[(Severity,
     if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Convert another", colors[1], 19.0) { Press::Back } else { Press::Nothing }
 }
 
-/// `plugin_may_help`: if so, is this a web page? There, plugins can't be added.
-fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: Option<bool>, can_report: bool) -> Press {
+fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, help: Help, in_page: bool, can_report: bool) -> Press {
     let mut card = page;
     card.max.y -= 74.0;
     shape(ui, card, 56.0, PINK);
@@ -793,9 +819,13 @@ fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: Opti
     });
     let half = (page.width() - 12.0) / 2.0;
     let mut bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 58.0), vec2(page.width(), 58.0));
-    if let Some(in_page) = plugin_may_help {
+    if help != Help::Nothing {
         bottom.set_width(half);
-        let (label, address) = if in_page { ("Get the app", DOWNLOAD) } else { ("Find plugins", MORE_PLUGINS) };
+        let (label, address) = match help {
+            Help::Download => ("Open web page", DOWNLOAD),
+            _ if in_page => ("Get the app", DOWNLOAD), // plugins can't be added to a page
+            _ => ("Find plugins", MORE_PLUGINS),
+        };
         if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), label, BUTTER, 19.0) {
             ui.ctx().open_url(egui::OpenUrl::new_tab(address));
         }
@@ -803,7 +833,7 @@ fn sorry(ui: &mut Ui, page: Rect, title: &str, text: &str, plugin_may_help: Opti
     if can_report && link(ui, pos2(card.center().x, card.bottom() - 24.0), ASK, 15.0, PINK) {
         return Press::Report;
     }
-    if button(ui, bottom, "Try another file", CORAL, 19.0) { Press::Back } else { Press::Nothing }
+    if button(ui, bottom, if help == Help::Download { "Back" } else { "Try another file" }, CORAL, 19.0) { Press::Back } else { Press::Nothing }
 }
 
 /// Yes, no or nothing yet.
