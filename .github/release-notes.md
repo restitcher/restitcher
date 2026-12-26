@@ -1,12 +1,13 @@
 Restitcher opens an embroidery design made in one program in another one, with satins, fills, settings and sewing order still editable.
 
-**New in 0.3.0**
+**New in 0.4.0**
 
-- **A design stays where it was put in the hoop,** from and to Ink/Stitch, ZigZag and Bold Bobbin. If no place was chosen, it is in the middle. Before, a
-  design could end up beside the middle in Bold Bobbin.
-- **Update your plugins too:** with an older one, the design goes to the middle and nothing tells you.
-- **Try it in your browser** first, without installing anything: https://restitcher.github.io/restitcher/
-- **For people who write plugins:** the format has `hoop_center`, and `restitcher test-plugin` checks that a design keeps its place.
+- **Fills whose rows follow a line** are kept from and to Ink/Stitch (guided fill), and from `.rde` files (plugin). ZigZag and Bold Bobbin can't do
+  that: they get the finished lines if the file has them, or else straight rows, and Restitcher says so.
+- **Satin rings go around once.** Some closed satins with pull compensation, a border around a badge for example, went back over themselves and were
+  sewn twice. If you converted one before, convert it again.
+- **Update your plugins too:** the ones for `.rde` and `.eof` have new versions with these fixes.
+- **For people who write plugins:** a fill can have a `guide`. Say `"guides": true` in `info` if yours can hold one; if not, you get the finished lines.
 
 **More formats, as plugins:** see the [list of plugins](https://github.com/topics/restitcher-plugin). Drop one on the window to add it.
 
