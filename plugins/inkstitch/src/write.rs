@@ -2,6 +2,7 @@ use plugin_common::column::column;
 use plugin_common::overlap::{area, gap, ground, pieces, Shapes};
 use plugin_common::pairs::needed;
 use plugin_common::geometry::{at, frame, apart, length, longer, parse, round2, round, settled, touches, Matrix};
+use crate::pinch::inset;
 use crate::read::{INK, ORIGIN, PARALLEL, PATTERNS};
 use plugin_common::svg::{escape, INKSCAPE, SODIPODI, XLINK};
 use embroidery_intent::*;
@@ -463,7 +464,11 @@ impl Element<'_> {
         }
         self.size("fill_underlay_row_spacing_mm", "underlay spacing", &first.spacing_mm, None);
         self.put("fill_underlay_max_stitch_length_mm", first.length_mm);
-        self.put("fill_underlay_inset_mm", first.inset_mm);
+        let near = first.inset_mm.map(|by| inset(areas, by));
+        if near != first.inset_mm {
+            self.warn("underlay-changed", Severity::Changed, "in narrow shapes the underlay goes closer to the edge, so that it stays in one piece");
+        }
+        self.put("fill_underlay_inset_mm", near);
     }
 }
 

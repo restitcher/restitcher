@@ -2,6 +2,7 @@
 //! `docs/FORMAT.md`), without code from Ink/Stitch, which has a stricter license.
 
 mod font;
+mod pinch;
 mod read;
 mod write;
 
