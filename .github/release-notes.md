@@ -1,14 +1,18 @@
 Restitcher opens an embroidery design made in one program in another one, with satins, fills, settings and sewing order still editable.
 
+**New in 0.5.1**
+
+- **Mac: a click in the window where you choose a file or a place to save could close the app.** It doesn't any more. Every version before this one has it.
+- Nothing else in the app changed, and your plugins stay as they are.
+- **You have 0.5.0?** Press the update button in the app. **An older version?** Download this one by hand once; from here on it is one button.
+
 **New in 0.5.0**
 
 - **Restitcher updates itself.** Once a day it looks for a new version of the app and of the plugins we publish, and installs it when you press the
-  button. You can switch that off, or press "Look now". It only takes files signed with our key. **You have to download this version by hand once;**
-  from here on it is one button.
+  button. You can switch that off, or press "Look now". It only takes files signed with our key.
 - **`.rde` files (plugin) come over closer to the original:** letters, underlay, fill edges and thread cuts. Get the new plugin too.
 - **Ink/Stitch:** a long loose thread after a line is cut. The underlay of narrow satins and fills stays as it was.
 - **Pull compensation** that a format can't hold makes the shape wider, as before; now Restitcher says so.
-- **Update your plugins too:** `.rde`, `.eof` and `.be` have new versions, built with this one.
 
 **More formats, as plugins:** see the [list of plugins](https://github.com/topics/restitcher-plugin). Drop one on the window to add it.
 
