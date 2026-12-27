@@ -119,7 +119,7 @@ impl World {
         let (mut w, _) = window_with(Some(plugins.clone()), None);
         let place = Place { app: self.d.path().canonicalize().unwrap().join(HERE).join("restitcher-app"), plugins: Some(plugins) };
         let updates = Updates::new(self.source.clone(), place, Some(self.memory()));
-        let empty = App::new(&w.ctx, Box::new(|_, _| None), None, None);
+        let empty = App::new(&w.ctx, Box::new(|_, _, _| {}), None, None);
         let app = std::mem::replace(w.state_mut(), empty);
         *w.state_mut() = app.with_updates(Some(updates));
         plugins_are_there(&mut w);

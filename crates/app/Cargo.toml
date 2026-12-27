@@ -19,6 +19,7 @@ web-time = "1.1"
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["accesskit", "links", "system_fonts", "wayland", "wgpu", "x11"] }
 rfd = "0.18.0"
+pollster = "1.0"
 restitcher-update = { path = "../update" }
 # Only for sending a problem report (src/report.rs). It brings its own encryption and list of trusted certificates.
 ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
@@ -26,6 +27,9 @@ ureq = { version = "3.6.0", default-features = false, features = ["rustls"] }
 # In a web page. WebGL, because every browser has it; the page's own `fetch` sends a report.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 eframe = { version = "0.38.1", default-features = false, features = ["glow"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+dispatch2 = "0.3"
 
 [target.'cfg(windows)'.build-dependencies]
 winresource = "0.1.23"

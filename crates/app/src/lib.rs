@@ -36,17 +36,61 @@ pub enum Ask {
     Save { folder: PathBuf, name: String, extension: String },
     Folder(PathBuf),
 }
-pub type Answer = Box<dyn Fn(Ask, &eframe::Frame) -> Option<PathBuf>>;
+/// Asks, and returns at once. What the user chose comes later, through the [`Reply`].
+pub type Answer = Box<dyn Fn(Ask, &eframe::Frame, Reply)>;
 
-#[cfg(not(target_arch = "wasm32"))]
-pub fn ask_the_system(what: Ask, frame: &eframe::Frame) -> Option<PathBuf> {
-    let window = rfd::FileDialog::new().set_parent(frame);
-    match what {
-        Ask::Design(extensions) => window.add_filter("Designs and fonts", &extensions).pick_file(),
-        Ask::Plugin => window.pick_file(),
-        Ask::Save { folder, name, extension } => window.set_directory(folder).set_file_name(name).add_filter(extension.clone(), &[extension]).save_file(),
-        Ask::Folder(folder) => window.set_directory(folder).pick_folder(),
+/// Takes what the user chose. Dropped without an answer, it counts as "nothing", so the app never waits for a window that is gone.
+pub struct Reply(Option<(Sender<News>, egui::Context)>);
+
+impl Reply {
+    pub fn give(mut self, file: Option<PathBuf>) {
+        self.send(file);
     }
+
+    fn send(&mut self, file: Option<PathBuf>) {
+        if let Some((tell, ctx)) = self.0.take() {
+            let _ = tell.send(News::Chosen(file));
+            ctx.request_repaint();
+        }
+    }
+}
+
+impl Drop for Reply {
+    fn drop(&mut self) {
+        self.send(None);
+    }
+}
+
+/// Never waits here: this runs while the app draws, and a Mac hands it the next event during a window that is waited for. It can't take one
+/// in the middle of another and would crash.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn ask_the_system(what: Ask, frame: &eframe::Frame, reply: Reply) {
+    let window = rfd::AsyncFileDialog::new().set_parent(frame);
+    let open = move || {
+        let answer: std::pin::Pin<Box<dyn std::future::Future<Output = Option<rfd::FileHandle>> + Send>> = match what {
+            Ask::Design(extensions) => Box::pin(window.add_filter("Designs and fonts", &extensions).pick_file()),
+            Ask::Plugin => Box::pin(window.pick_file()),
+            Ask::Save { folder, name, extension } => {
+                Box::pin(window.set_directory(folder).set_file_name(name).add_filter(extension.clone(), &[extension]).save_file())
+            }
+            Ask::Folder(folder) => Box::pin(window.set_directory(folder).pick_folder()),
+        };
+        std::thread::spawn(move || reply.give(pollster::block_on(answer).map(|file| file.path().to_path_buf())));
+    };
+    // a Mac opens its windows only from the main thread, so it does that when this drawing is over
+    #[cfg(target_os = "macos")]
+    dispatch2::DispatchQueue::main().exec_async(open);
+    #[cfg(not(target_os = "macos"))]
+    open();
+}
+
+/// What the file is for that the user is choosing now.
+enum Wanted {
+    Design,
+    Plugin,
+    /// Where the open design goes. `design` is its file: by the time the answer comes, another one may be open.
+    Save { design: PathBuf, to: Plugin, extension: String },
+    Folder { design: PathBuf, to: Plugin, target: String },
 }
 
 /// A file that was read.
@@ -91,6 +135,8 @@ enum News {
     Sent(Result<String, String>),
     /// From a web page.
     Files(Vec<File>),
+    /// In one of the system's windows; `None` if it was closed.
+    Chosen(Option<PathBuf>),
     Done(Option<Vec<u8>>),
     #[cfg_attr(target_arch = "wasm32", allow(dead_code))]
     Update(update::Told),
@@ -102,6 +148,8 @@ pub struct App {
     broken: Vec<String>,
     step: Step,
     ask: Answer,
+    /// Set while one of the system's windows is open.
+    wanted: Option<Wanted>,
     /// Where problem reports go; empty if there is no inbox.
     pub inbox: String,
     /// What a problem report would be about.
@@ -128,7 +176,7 @@ impl App {
 
     /// The same in a web page, with the plugins that are built in.
     pub fn in_page<P: Page + 'static>(ctx: &egui::Context, plugins: Vec<Plugin>, page: impl FnOnce(Door) -> P) -> App {
-        let mut app = App::empty(ctx, Box::new(|_, _| None), None);
+        let mut app = App::empty(ctx, Box::new(|_, _, _| {}), None);
         let page = Box::new(page(Door { tell: app.news.0.clone(), ctx: ctx.clone() }));
         app.plugins = Some(plugins);
         app.web = Some(Web { page, input: vec![], output: vec![] });
@@ -142,6 +190,7 @@ impl App {
             broken: vec![],
             step: Step::Start,
             ask,
+            wanted: None,
             inbox: report::INBOX.into(),
             case: Case::default(),
             folder,
@@ -214,23 +263,55 @@ impl App {
         let to = o.choices[o.chosen].0.clone();
         let home = o.file.parent().unwrap_or(Path::new(".")).to_path_buf();
         let target = target_name(o, &to);
-        let output = if to.info.extensions.contains(&target) {
+        let design = o.file.clone();
+        if to.info.extensions.contains(&target) {
             // a font is a folder of files with fixed names
-            let Some(folder) = (self.ask)(Ask::Folder(home), frame) else { return };
-            folder.join(file_name(&o.doc.font.as_ref().map(|f| f.name.clone()).unwrap_or_default())).join(target)
-        } else {
-            let extension = target.rsplit('.').next().unwrap_or_default().to_string();
-            let Some(mut file) = (self.ask)(Ask::Save { folder: home, name: target, extension: extension.clone() }, frame) else { return };
-            if !file.to_string_lossy().to_lowercase().ends_with(&format!(".{extension}")) {
-                file.as_mut_os_string().push(format!(".{extension}"));
-                if file.exists() {
-                    (self.case.output, self.case.to) = (Some(file.clone()), Some(to.clone()));
-                    self.step = trouble("That file exists already", format!("Choose another name than {}.", name_of(&file)));
-                    return;
-                }
+            return self.ask_for(Ask::Folder(home), Wanted::Folder { design, to, target }, frame);
+        }
+        let extension = target.rsplit('.').next().unwrap_or_default().to_string();
+        self.ask_for(Ask::Save { folder: home, name: target, extension: extension.clone() }, Wanted::Save { design, to, extension }, frame);
+    }
+
+    fn ask_for(&mut self, what: Ask, wanted: Wanted, frame: &eframe::Frame) {
+        // one window at a time
+        if self.wanted.is_none() {
+            self.wanted = Some(wanted);
+            (self.ask)(what, frame, Reply(Some((self.news.0.clone(), self.ctx.clone()))));
+        }
+    }
+
+    fn chosen(&mut self, file: Option<PathBuf>) {
+        let wanted = self.wanted.take();
+        let (Some(wanted), Some(mut file)) = (wanted, file) else { return };
+        match wanted {
+            Wanted::Design | Wanted::Plugin if self.is_busy() => {}
+            Wanted::Design => self.step = self.opening(file),
+            Wanted::Plugin if plugin::is_named_like_one(&file) => self.step = Step::NewPlugin(file),
+            Wanted::Plugin => self.step = trouble("That isn't a plugin", format!("A plugin is a program called {}NAME.", plugin::PREFIX)),
+            Wanted::Folder { design, to, target } => {
+                let Step::Opened(o) = &self.step else { return };
+                let font = file_name(&o.doc.font.as_ref().map(|f| f.name.clone()).unwrap_or_default());
+                self.convert_to(&design, to, file.join(font).join(target));
             }
-            file
-        };
+            Wanted::Save { design, to, extension } => {
+                if !file.to_string_lossy().to_lowercase().ends_with(&format!(".{extension}")) {
+                    file.as_mut_os_string().push(format!(".{extension}"));
+                    if file.exists() {
+                        (self.case.output, self.case.to) = (Some(file.clone()), Some(to));
+                        self.step = trouble("That file exists already", format!("Choose another name than {}.", name_of(&file)));
+                        return;
+                    }
+                }
+                self.convert_to(&design, to, file);
+            }
+        }
+    }
+
+    fn convert_to(&mut self, design: &Path, to: Plugin, output: PathBuf) {
+        let Step::Opened(o) = &self.step else { return };
+        if o.file != design {
+            return;
+        }
         (self.case.output, self.case.to) = (Some(output.clone()), Some(to.clone()));
         if same(&output, &o.file) {
             self.step = trouble("That is the file you opened", "Give the new one another name, so you keep both.".into());
@@ -281,6 +362,7 @@ impl App {
             };
             match news {
                 News::Files(_) | News::Done(_) => {}
+                News::Chosen(file) => self.chosen(file),
                 News::Update(told) => self.hear(told),
                 News::Step(step) => {
                     if let Step::Opened(o) = &step {
@@ -469,7 +551,7 @@ impl eframe::App for App {
         let busy = self.is_busy();
         let dropped = ui.input(|i| i.raw.dropped_files.first().map(|f| f.path().to_path_buf()));
         // a web page takes them itself, whole folders too
-        if let Some(file) = dropped.filter(|_| !busy && self.web.is_none()) {
+        if let Some(file) = dropped.filter(|_| !busy && self.web.is_none() && self.wanted.is_none()) {
             self.step = self.opening(file);
         }
         let hovering = !busy && ui.input(|i| !i.raw.hovered_files.is_empty());
@@ -591,22 +673,22 @@ impl App {
         spool(ui, c - vec2(14.0, 96.0), 138.0, 0.6);
         say(ui, words(drop, c.y + 22.0, 40.0), "Drop a design here", 30.0, true, INK);
         say(ui, words(drop, c.y + 56.0, 26.0), "and take it to another program", 17.0, false, SOFT_INK);
-        let mut next = None;
         if button(ui, Rect::from_center_size(c + vec2(0.0, 116.0), vec2(184.0, 54.0)), "Choose a file", CORAL, 19.0) {
             if let Some(web) = &self.web {
                 web.page.choose_files();
+                return None;
             }
             let mut ends: Vec<String> = self.plugins.iter().flatten().flat_map(|p| &p.info.extensions).filter_map(|e| Some(e.rsplit('.').next()?.into())).collect();
             ends.sort();
             ends.dedup();
-            next = (self.ask)(Ask::Design(ends), frame);
+            self.ask_for(Ask::Design(ends), Wanted::Design, frame);
         }
         let n = self.plugins.as_ref().map_or(0, Vec::len);
         let label = if n == 0 { "Formats".to_string() } else { format!("{n} formats") };
         if button(ui, row(page, 0.0, 42.0, 150.0), &label, BUTTER, 16.0) {
             return Some(Step::Formats(None));
         }
-        next.map(|file| self.opening(file))
+        None
     }
 
     fn formats(&mut self, ui: &mut Ui, page: Rect, frame: &eframe::Frame) -> Option<Step> {
@@ -670,12 +752,7 @@ impl App {
         let half = (page.width() - 12.0) / 2.0;
         let bottom = Rect::from_min_size(pos2(page.left(), page.bottom() - 56.0), vec2(half, 56.0));
         if button(ui, bottom, "Add a plugin", CORAL, 18.0) {
-            return (self.ask)(Ask::Plugin, frame).map(|file| {
-                if plugin::is_named_like_one(&file) {
-                    return Step::NewPlugin(file);
-                }
-                trouble("That isn't a plugin", format!("A plugin is a program called {}NAME.", plugin::PREFIX))
-            });
+            self.ask_for(Ask::Plugin, Wanted::Plugin, frame);
         }
         if button(ui, bottom.translate(vec2(half + 12.0, 0.0)), "Find plugins", BUTTER, 18.0) {
             ui.ctx().open_url(egui::OpenUrl::new_tab(MORE_PLUGINS));

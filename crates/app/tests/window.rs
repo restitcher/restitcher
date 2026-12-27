@@ -10,7 +10,7 @@ mod update;
 
 use eframe::egui::{vec2, Event, Key, Theme};
 use egui_kittest::{kittest::{NodeT, Queryable}, Harness};
-use restitcher_app::{App, Ask};
+use restitcher_app::{Answer, App, Ask, Reply};
 use restitcher_core::plugin::{self, Plugin};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, Once};
@@ -32,6 +32,21 @@ fn window(file: Option<PathBuf>) -> (Window, Hands) {
 }
 /// With a folder for added plugins. The user's own one is never touched.
 fn window_with(folder: Option<PathBuf>, file: Option<PathBuf>) -> (Window, Hands) {
+    let hands = Hands::default();
+    let h = hands.clone();
+    let ask = move |a: Ask, _: &eframe::Frame, reply: Reply| {
+        let mut h = h.lock().unwrap();
+        h.1.push(match a {
+            Ask::Design(ends) => format!("open {}", ends.join(" ")),
+            Ask::Plugin => "plugin".into(),
+            Ask::Save { name, extension, .. } => format!("save {name} as {extension}"),
+            Ask::Folder(_) => "folder".into(),
+        });
+        reply.give(h.0.pop());
+    };
+    (window_asking(Box::new(ask), folder, file), hands)
+}
+fn window_asking(ask: Answer, folder: Option<PathBuf>, file: Option<PathBuf>) -> Window {
     static PLUGINS: Once = Once::new();
     PLUGINS.call_once(|| {
         // the plugins are built in a folder above the one the tests are in; how far above depends on the version of cargo
@@ -40,20 +55,7 @@ fn window_with(folder: Option<PathBuf>, file: Option<PathBuf>) -> (Window, Hands
         let built = test.ancestors().skip(1).find(|f| f.join(&plugin).is_file()).expect("run cargo test --workspace, that builds the plugins too");
         std::env::set_var("RESTITCHER_PLUGIN_PATH", built);
     });
-    let hands = Hands::default();
-    let h = hands.clone();
-    let ask = move |a: Ask, _: &eframe::Frame| {
-        let mut h = h.lock().unwrap();
-        h.1.push(match a {
-            Ask::Design(ends) => format!("open {}", ends.join(" ")),
-            Ask::Plugin => "plugin".into(),
-            Ask::Save { name, extension, .. } => format!("save {name} as {extension}"),
-            Ask::Folder(_) => "folder".into(),
-        });
-        h.0.pop()
-    };
-    let w = Harness::builder().with_size(vec2(540.0, 600.0)).with_pixels_per_point(2.0).with_theme(Theme::Light).build_eframe(move |cc| App::new(&cc.egui_ctx, Box::new(ask), folder, file));
-    (w, hands)
+    Harness::builder().with_size(vec2(540.0, 600.0)).with_pixels_per_point(2.0).with_theme(Theme::Light).build_eframe(move |cc| App::new(&cc.egui_ctx, ask, folder, file))
 }
 
 fn until(w: &mut Window, label: &str) {
@@ -166,6 +168,50 @@ fn a_font_gets_the_ending_for_fonts() {
     let asked = hands.lock().unwrap().1.last().unwrap().clone();
     assert!(asked.starts_with("save ") && asked.ends_with(".bbf as bbf"), "{asked}");
     assert!(std::fs::metadata(d.path().join("blocks.bbf")).unwrap().len() > 500);
+}
+
+/// On a Mac, waiting for the Save window inside a drawing ended the whole app (0.5.0 and before). So the app asks, goes on, and is told later.
+#[test]
+fn the_app_goes_on_while_a_window_is_open() {
+    let d = tempfile::tempdir().unwrap();
+    let open = Arc::<Mutex<Vec<Reply>>>::default();
+    let o = open.clone();
+    let mut w = window_asking(Box::new(move |_, _, reply| o.lock().unwrap().push(reply)), None, Some(sample("shapes.svg")));
+    let answer = |file: Option<PathBuf>| open.lock().unwrap().pop().expect("a window is open").give(file);
+    until(&mut w, "Take it to");
+    press(&mut w, "Bold Bobbin");
+    press(&mut w, "Convert");
+    w.run_steps(30);
+    assert!(w.query_by_label("Take it to").is_some());
+    press(&mut w, "Convert");
+    assert_eq!(open.lock().unwrap().len(), 1, "one window at a time");
+
+    answer(None);
+    w.run_steps(5);
+    assert!(w.query_by_label("Take it to").is_some(), "closed: nothing happens");
+
+    // the window goes away without a word
+    press(&mut w, "Convert");
+    open.lock().unwrap().clear();
+    w.run_steps(5);
+
+    // the user leaves the design before answering
+    press(&mut w, "Convert");
+    press(&mut w, "Back");
+    let late = d.path().join("late.vemb");
+    answer(Some(late.clone()));
+    w.run_steps(30);
+    assert!(w.query_by_label("Choose a file").is_some() && !late.exists());
+
+    press(&mut w, "Choose a file");
+    answer(Some(sample("shapes.svg")));
+    until(&mut w, "Take it to");
+    press(&mut w, "Bold Bobbin");
+    press(&mut w, "Convert");
+    let made = d.path().join("made.vemb");
+    answer(Some(made.clone()));
+    until(&mut w, "Ready for Bold Bobbin");
+    assert!(made.exists());
 }
 
 /// A font from a program of its own: a plugin that always answers with our test font.
