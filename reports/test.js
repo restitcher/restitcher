@@ -117,7 +117,7 @@ test("one sender can't flood it, and the address is never stored", async () => {
   assert.deepEqual(answers.at(-1), [429, "wait"]);
   assert.equal(stored.size, 3);
   assert.equal((await send(report()))[0], 201, "someone else still can");
-  assert.ok(!/2001|198\.51/.test(JSON.stringify([[...senders], [...stored]])));
+  assert.ok(!/2001:?0?db8|198\.51/i.test(JSON.stringify([[...senders], [...stored]])));
 });
 
 test("a day has an end", async () => {
