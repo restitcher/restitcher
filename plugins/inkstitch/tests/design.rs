@@ -494,3 +494,53 @@ fn a_line_is_cut_where_it_ends_not_where_it_is_closest() {
     // sewn there and back
     assert_eq!((cuts("2", "M 0,0.5 L 20,0.5"), cuts("2", "M 20,0.5 L 0,0.5")), (0, 1));
 }
+
+fn objects(body: &str) -> Vec<Object> {
+    let d = tempfile::tempdir().unwrap();
+    plugin().read(&svg(d.path(), body)).unwrap().objects.unwrap()
+}
+
+/// A shape with a color inside is sewn inside as well, also where its line is a satin.
+#[test]
+fn a_satin_with_a_fill_is_both() {
+    let both = |more: &str| {
+        let body = format!("<path inkstitch:satin_column=\"True\" {more} style=\"fill:#00ff00;stroke:#ff0000;stroke-width:0.3\" d=\"M 0,0 C 0,9 9,9 20,0 M 0,-4 C 0,15 9,15 20,-4\"/>");
+        objects(&body).iter().map(|o| o.kind).collect::<Vec<_>>()
+    };
+    assert_eq!(both(""), [ObjectKind::Fill, ObjectKind::Satin]);
+    assert_eq!(both("inkstitch:stroke_first=\"True\""), [ObjectKind::Satin, ObjectKind::Fill]);
+    assert_eq!(both("inkstitch:auto_fill=\"False\""), [ObjectKind::Satin]);
+}
+
+/// Which way a side is drawn only counts where the file says so.
+#[test]
+fn sides_of_a_satin_run_the_same_way() {
+    let second = |more: &str, second: &str| {
+        let body = format!("<path inkstitch:satin_column=\"True\" {more} style=\"fill:none;stroke:#ff0000\" d=\"M 0,0 L 20,0 {second}\"/>");
+        objects(&body)[0].rails.as_ref().unwrap()[1].clone()
+    };
+    assert_eq!(second("", "M 20,4 L 0,4"), "M 0,4 L 20,4");
+    assert_eq!(second("", "M 0,4 L 20,4"), "M 0,4 L 20,4");
+    assert_eq!(second("inkstitch:reverse_rails=\"none\"", "M 20,4 L 0,4"), "M 20,4 L 0,4");
+    assert_eq!(second("inkstitch:reverse_rails=\"second\"", "M 0,4 L 20,4"), "M 20,4 L 0,4");
+}
+
+/// A satin along a line as thin as this is a running stitch there, unless the file says something else.
+#[test]
+fn a_thin_line_is_no_satin() {
+    let kind = |head: &str, wide: f64| {
+        let body = format!("{head}<path inkstitch:satin_column=\"True\" style=\"fill:none;stroke:#ff0000;stroke-width:{wide}\" d=\"M 0,0 L 20,0\"/>");
+        objects(&body)[0].kind
+    };
+    assert_eq!([0.8, 1.5].map(|w| kind("", w)), [ObjectKind::Run, ObjectKind::Satin]);
+    let less = "<metadata><inkstitch:min_satin_stroke_width_mm>0.5</inkstitch:min_satin_stroke_width_mm></metadata>";
+    assert_eq!(kind(less, 0.8), ObjectKind::Satin);
+    // So a thin one from another program says it.
+    let text = r##"{"format":"embroidery-intent","version":"1.0.0","kind":"design","source":{"format":"test"},"palette":[{"id":"t1","hex":"#ff0000"}],"warnings":[],
+        "objects":[{"id":"a","type":"satin","thread":"t1","center":"M 0,0 L 9,0","width_mm":0.8,"stitch":{"spacing_mm":0.4}}]}"##;
+    let d = tempfile::tempdir().unwrap();
+    let out = d.path().join("thin.svg");
+    plugin().write(&serde_json::from_str(text).unwrap(), &out).unwrap();
+    let back = plugin().read(&out).unwrap().objects.unwrap();
+    assert_eq!((back[0].kind, back[0].width_mm), (ObjectKind::Satin, Some(0.8)));
+}

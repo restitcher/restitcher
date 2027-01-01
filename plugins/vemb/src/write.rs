@@ -35,6 +35,10 @@ struct Writer<'a> {
     log: Vec<Value>,
     warnings: Vec<Warning>,
     object: &'a Object,
+    /// Where the next object in the same color can start.
+    next: Vec<Point>,
+    /// Does the thread come from another object, without a cut?
+    follows: bool,
     /// What belongs to the whole file and only this program knows.
     kept: Option<&'a Map<String, Value>>,
     /// Is this from Bold Bobbin itself? Then what it does by default is what is meant.
@@ -48,7 +52,7 @@ pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
     let doc = &moved;
     let objects: Vec<&Object> = doc.objects.iter().flatten().collect();
     let none = Object::default();
-    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: &none, kept: doc.ext.get("vemb"), own: doc.source.format.starts_with("vemb") };
+    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: &none, next: vec![], follows: false, kept: doc.ext.get("vemb"), own: doc.source.format.starts_with("vemb") };
     // The program knows threads by their color only: two that look the same would become one.
     let mut colors: HashMap<&str, String> = HashMap::new();
     let mut used = HashSet::new();
@@ -76,8 +80,16 @@ pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
     let mut groups = vec![];
     let mut placed: Vec<String> = vec![];
     let mut patches = 0; // objects that were part of an applique
+    let mut twins: HashMap<&str, String> = HashMap::new();
+    let mut twin = false;
     for (n, &o) in objects.iter().enumerate() {
         w.object = o;
+        let cut = |o: &Object| matches!(o.after, Some(After::Trim | After::Stop));
+        w.follows = n.checked_sub(1).map(|i| objects[i]).is_some_and(|b| b.thread == o.thread && !cut(b));
+        w.next = match objects.get(n + 1).filter(|x| x.thread == o.thread && !cut(o)) {
+            Some(x) => way(o, x).map_or_else(|| ground(x).concat().concat(), |w| vec![w[1]]),
+            None => vec![],
+        };
         if patches > 0 {
             patches -= 1;
             placed.push(placed.last().cloned().unwrap_or_default());
@@ -86,7 +98,20 @@ pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
         let id = w.ids.next();
         // Reading makes a long number short and keeps every other name, so the object is called the same again.
         let id = if o.id.len() == 8 && o.id.chars().all(|c| c.is_ascii_hexdigit()) { format!("{}{}", o.id, &id[8..]) } else { o.id.clone() };
-        let color = o.thread.as_deref().and_then(|t| colors.get(t)).cloned().unwrap_or("#000000".into());
+        let mut color = o.thread.as_deref().and_then(|t| colors.get(t)).cloned().unwrap_or("#000000".into());
+        // It only stops for another color, so after a stop comes one that looks the same.
+        let before = n.checked_sub(1).map(|i| objects[i]).filter(|b| b.thread == o.thread);
+        twin = before.is_some_and(|b| twin != (b.after == Some(After::Stop)));
+        if let (true, Some(t)) = (twin, o.thread.as_deref()) {
+            let first = color.clone();
+            color = twins.entry(t).or_insert_with(|| {
+                let hex = other(&first, &used);
+                used.insert(hex.clone());
+                palette.push(json!({"id": w.ids.next(), "hex": hex, "name": hex.to_uppercase()}));
+                hex
+            }).clone();
+            w.warn("color-changed", Severity::Changed, format!("its color is {color} now, which looks the same: Bold Bobbin only stops for another color"));
+        }
         let name = doc.palette.iter().find(|t| Some(&t.id) == o.thread.as_ref()).and_then(|t| t.name.clone()).unwrap_or_else(|| color.to_uppercase());
         let mut new = json!({"id": id, "color": color, "color_name": name, "transform": [1, 0, 0, 1, 0, 0], "visible": true, "locked": false});
         if let Some(name) = &o.name {
@@ -115,7 +140,6 @@ pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
         placed.push(id);
         let o = objects[n + patches];
         match (o.after, objects.get(n + patches + 1)) {
-            (Some(After::Stop), Some(_)) => w.warn("stop-left-out", Severity::Lost, "Bold Bobbin only stops for another color"),
             (Some(a @ (After::Sew | After::Jump)), Some(x)) if x.thread != o.thread => {
                 w.warn("connection-changed", Severity::Changed, format!("a new color comes next, so the thread is cut instead of \"{a:?}\""));
             }
@@ -154,7 +178,7 @@ pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
 
 /// One part of a letter: its shape and settings.
 pub fn part(o: &Object, own: bool, warnings: &mut Vec<Warning>) -> Result<Value, String> {
-    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: o, kept: None, own };
+    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: o, next: vec![], follows: false, kept: None, own };
     if o.kind == ObjectKind::Manual {
         return Err(format!("{}: a letter can't be made of single stitches here", o.id));
     }
@@ -197,7 +221,8 @@ fn loose(a: &Object, b: &Object) -> bool {
     let (one, two) = (ground(a), ground(b));
     let Some([p, q]) = way(a, b) else { return gap(&one, &two) > 2.0 };
     let far = length(&[p, q]);
-    let inside = |x: Point| one.iter().chain(&two).any(|s| s.iter().filter(|ring| geometry::inside(ring, x)).count() % 2 == 1);
+    // Only what is sewn afterwards hides it.
+    let inside = |x: Point| two.iter().any(|s| s.iter().filter(|ring| geometry::inside(ring, x)).count() % 2 == 1);
     let bare = (1..20).map(|i| f64::from(i) / 20.0).filter(|t| !inside([0, 1].map(|i| p[i] + (q[i] - p[i]) * t))).count();
     far > 2.0 && far <= JUMP + 1.0 && far * bare as f64 / 19.0 > 1.0
 }
@@ -252,7 +277,18 @@ impl Writer<'_> {
             }
             k => return Err(format!("{}: {k:?} can't be written", o.id)),
         };
-        for (key, place) in [("entryPoint", o.entry), ("exitPoint", o.exit)] {
+        let (mut entry, mut exit) = (o.entry, o.exit);
+        // The program chooses the ends of a satin itself, whichever way its sides run, and then it is a jump to the next object.
+        if let (Some([a, b]), false) = (&o.rails, self.own || o.closed == Some(true)) {
+            let end = |d: &str, last: bool| paths(d).ok()?.first().map(Path::nodes).and_then(|n| if last { n.last() } else { n.first() }.copied());
+            let first = || Some([end(a, false)?, end(b, false)?]).map(|[p, q]| [0, 1].map(|i| round((p[i] + q[i]) / 2.0)));
+            // Both ends of the last stitch are the end: the one on the way to the next object.
+            let far = |p: Point| self.next.iter().map(|q| length(&[p, *q])).fold(f64::MAX, f64::min);
+            let last = || Some([end(b, true)?, end(a, true)?]).map(|[p, q]| if far(q) + 0.3 < far(p) { q } else { p });
+            // Every place it is told costs a few stitches, so only where the thread isn't cut.
+            (entry, exit) = (entry.or_else(|| first().filter(|_| self.follows)), exit.or_else(|| last().filter(|_| !self.next.is_empty() || o.entry.is_some())));
+        }
+        for (key, place) in [("entryPoint", entry), ("exitPoint", exit)] {
             if let Some(p) = place {
                 set.insert(key.into(), xy(p));
             }
@@ -456,7 +492,9 @@ impl Writer<'_> {
             }
             auto => {
                 set.insert("satinSpacingMode".into(), "auto".into());
-                self.size(set, "satinSpacing", "spacing", auto.as_ref().and_then(Size::value).map(|v| v / step), 0.1);
+                if !set.contains_key("satinSpacing") {
+                    self.size(set, "satinSpacing", "spacing", auto.as_ref().and_then(Size::value).map(|v| v / step), 0.1);
+                }
                 if let Some(Size::Auto { scale: Some(k), .. }) = auto {
                     let k = k / step;
                     let near = k.clamp(0.5, 2.0);

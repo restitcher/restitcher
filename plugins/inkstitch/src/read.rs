@@ -1,4 +1,4 @@
-use plugin_common::geometry::{areas, frame, length, on_rails, parse, rails, round, round2, Matrix, Path};
+use plugin_common::geometry::{areas, at, frame, length, on_rails, parse, rails, round, round2, Matrix, Path};
 use plugin_common::pairs::needed;
 use plugin_common::svg::{open, page, path_data, transform, Style, INKSCAPE, XLINK};
 use embroidery_intent::*;
@@ -25,7 +25,7 @@ fn known(kind: ObjectKind, key: &str) -> bool {
         }
         // The first two mean nothing there; several passes and longest stitch stay its own.
         ObjectKind::Manual => "stroke_method running_stitch_length_mm",
-        _ => "running_stitch_length_mm bean_stitch_repeats repeats",
+        _ => "running_stitch_length_mm bean_stitch_repeats repeats satin_column",
     };
     list.split_whitespace().chain(["trim_after", "stop_after", "lock_start", "lock_end"]).any(|k| k == key)
 }
@@ -35,6 +35,8 @@ fn known(kind: ObjectKind, key: &str) -> bool {
 pub const PARALLEL: &str = "parallel";
 /// The second side counts as the first: which one gets which compensation. Read as sides in that order.
 const SWAP: &str = "swap_satin_rails";
+/// Which sides run the other way than they are drawn. Read as sides that run that way.
+pub const REVERSE: &str = "reverse_rails";
 pub const PATTERNS: [&str; 3] = ["running_stitch_length_mm", "bean_stitch_repeats", "repeats"];
 
 pub struct Reader<'a> {
@@ -51,10 +53,13 @@ pub struct Reader<'a> {
     told: HashSet<String>,
     /// The fill that is read has a line its rows follow.
     guided: bool,
+    /// A line with a width below this, in mm, is sewn as a running stitch even if it says satin.
+    thinnest: f64,
     /// Object id -> the Ink/Stitch commands connected to it: (command, place).
     commands: HashMap<&'a str, Vec<(String, Point)>>,
 }
 
+pub const THINNEST: &str = "min_satin_stroke_width_mm";
 pub const ORIGIN: &str = "inkstitch_origin";
 
 /// The line that the rows of this fill follow: Ink/Stitch takes the first one in the same group.
@@ -92,7 +97,8 @@ impl<'a> Reader<'a> {
     pub fn new(doc: Document, page: Matrix, root: Node<'a, 'a>) -> Self {
         let version = root.descendants().find(|n| n.tag_name().name() == "inkstitch_svg_version").and_then(|n| n.text()?.trim().parse::<u32>().ok());
         let old = version.is_some_and(|v| v < 3);
-        let mut r = Reader { doc, objects: vec![], ids: HashSet::new(), page, old, layers: false, told: HashSet::new(), guided: false, commands: HashMap::new() };
+        let thinnest = root.descendants().find(|n| n.tag_name().name() == THINNEST).and_then(|n| n.text()?.trim().parse().ok()).unwrap_or(1.0);
+        let mut r = Reader { thinnest, doc, objects: vec![], ids: HashSet::new(), page, old, layers: false, told: HashSet::new(), guided: false, commands: HashMap::new() };
         r.find_commands(root);
         r
     }
@@ -254,22 +260,26 @@ impl<'a> Reader<'a> {
         let first = blend.as_ref().and_then(|b| b["stops"].as_array()?.iter().find_map(|s| s[1].as_str().filter(|c| *c != "none")));
         let (fill, stroke) = (first.map(str::to_string).or(style.color("fill", "black")), style.color("stroke", "none"));
         let mut made = vec![];
-        if let (true, Some(color)) = (set.yes("satin_column", false), stroke.clone()) {
-            made.push((color, set.satin(&paths, m, style)));
-        } else {
-            if let (Some(color), true) = (fill, set.yes("auto_fill", true)) {
-                // With a blend of colors the rows run across it and the underlay along it, whatever the angle says.
-                let along = blend.as_ref().filter(|_| set.is("fill_method", "linear_gradient_fill")).and_then(|b| direction(b, frame(&paths).1));
-                made.push((color, set.fill(&paths, along)));
+        // A shape with a fill and a stroke is sewn as both, a satin too.
+        if let (Some(color), true) = (fill, set.yes("auto_fill", true)) {
+            // With a blend of colors the rows run across it and the underlay along it, whatever the angle says.
+            let along = blend.as_ref().filter(|_| set.is("fill_method", "linear_gradient_fill")).and_then(|b| direction(b, frame(&paths).1));
+            let fill = set.fill(&paths, along);
+            // A line has no inside.
+            if !fill.areas.is_empty() {
+                made.push((color, fill));
             }
-            if let Some(color) = stroke {
-                let line = |p: &Path| match set.text("stroke_method").as_deref() {
-                    Some("zigzag_stitch") => set.zigzag(p, m, style),
-                    Some("manual_stitch") => Object { kind: ObjectKind::Manual, points: p.nodes(), ..Default::default() },
-                    _ => set.run(p),
-                };
-                made.extend(paths.iter().map(|p| (color.clone(), line(p))));
-            }
+        }
+        if let Some(color) = stroke {
+            let at = if set.yes("stroke_first", false) { 0 } else { made.len() };
+            let line = |p: &Path| match set.text("stroke_method").as_deref() {
+                Some("zigzag_stitch") => set.zigzag(p, m, style),
+                Some("manual_stitch") => Object { kind: ObjectKind::Manual, points: p.nodes(), ..Default::default() },
+                _ => set.run(p),
+            };
+            let thin = paths.len() == 1 && style.width() * m.size() <= self.thinnest;
+            let lines = if set.yes("satin_column", false) && !thin { vec![set.satin(&paths, m, style)] } else { paths.iter().map(line).collect() };
+            made.splice(at..at, lines.into_iter().map(|o| (color.clone(), o)));
         }
         if made.is_empty() {
             self.warn("no-thread", Severity::Info, Some(&id), "no fill or stroke color, so it isn't sewn");
@@ -296,6 +306,7 @@ impl<'a> Reader<'a> {
             }
             if o.rails.is_some() {
                 rest.remove(SWAP);
+                rest.remove(REVERSE);
             }
             if s.spacing_end_mm.is_some() {
                 rest.remove("end_row_spacing_mm");
@@ -397,6 +408,20 @@ fn share(v: Option<&str>, default: f64) -> f64 {
     v.strip_suffix('%').map_or_else(|| n(v), |t| n(t).map(|p| p / 100.0)).unwrap_or(default)
 }
 
+/// Would Ink/Stitch turn the second side around by itself? It does where that brings the two closer together.
+pub fn crossed(a: &[Point], b: &[Point]) -> bool {
+    let (l, m) = (length(a), length(b));
+    let far = |back: bool| -> f64 {
+        let step = |i: u32| {
+            let t = f64::from(i) / 10.0;
+            let (p, q) = (at(l * t, a), at(m * if back { 1.0 - t } else { t }, b));
+            (p[0] - q[0]).hypot(p[1] - q[1])
+        };
+        (0..10).map(step).sum()
+    };
+    far(false) > far(true)
+}
+
 /// The `inkstitch:` attributes of one element. Defaults are the ones Ink/Stitch documents.
 struct Settings<'a>(HashMap<&'a str, &'a str>);
 
@@ -449,12 +474,22 @@ impl Settings<'_> {
             if self.yes(SWAP, false) {
                 (a, b) = (b, a);
             }
-            o.rails = Some([paths[a].text(), paths[b].text()]);
+            // Both run the same way in this format. Which way a side is drawn only counts where the file says so.
+            let turn = match self.text(REVERSE).as_deref() {
+                Some("none") => [false, false],
+                Some("first") => [true, false],
+                Some("second") => [false, true],
+                Some("both") => [true, true],
+                _ => [false, crossed(&points[a], &points[b])],
+            };
+            let side = |i: usize, turn: bool| if turn { paths[i].reversed() } else { paths[i].clone() };
+            let (one, two) = (side(a, turn[0]), side(b, turn[1]));
+            o.rails = Some([one.text(), two.text()]);
             let rungs = points.iter().enumerate().filter(|(i, p)| *i != a && *i != b && length(p) > 0.01); // files have stray dots
             o.rungs = rungs.map(|(_, p)| on_rails(p, &points[a], &points[b]).map(round2)).collect();
             if o.rungs.is_empty() {
                 // It sews from point to point then, if both rails have the same number.
-                o.rungs = needed(&paths[a], &paths[b], paths[a].closed && paths[b].closed);
+                o.rungs = needed(&one, &two, one.closed && two.closed);
             }
         }
         let mut s = Stitch {

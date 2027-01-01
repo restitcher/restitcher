@@ -249,3 +249,71 @@ fn a_design_is_in_the_middle_of_the_hoop_or_where_it_was_put() {
     assert_eq!(moved["log"][0]["payload"]["fillParams"]["angle"], own["log"][0]["payload"]["fillParams"]["angle"]);
     assert_eq!(read(&[square("a", -4.0)]).hoop_center, Some([0.0, 0.0]), "4 mm up");
 }
+
+/// A document from another program with these objects, all in one color.
+fn other(objects: Value) -> Document {
+    parse(&json!({"format": "embroidery-intent", "version": "1.0.0", "kind": "design", "source": {"format": "test"}, "warnings": [],
+        "palette": [{"id": "a", "hex": "#c0b085"}], "objects": objects}).to_string()).unwrap()
+}
+fn bar(id: &str, x: f64, more: Value) -> Value {
+    let side = |x: f64| format!("M {x},0 L {x},20");
+    let mut o = json!({"id": id, "type": "satin", "thread": "a", "rails": [side(x), side(x + 3.0)], "stitch": {"spacing_mm": 0.4}});
+    o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    o
+}
+
+/// The wider, the closer: what Bold Bobbin comes to by itself is told to the others, and stays automatic here.
+#[test]
+fn automatic_spacing_says_what_it_comes_to() {
+    let spacing = |wide: f64, set: Value| {
+        let doc = read(&[column(&[[0.0, 0.0], [0.0, 20.0]], &[[wide, 0.0], [wide, 20.0]], set)]);
+        let back = write(&doc).0["log"][0]["payload"]["fillParams"].clone();
+        (doc.objects.unwrap()[0].stitch.as_ref().unwrap().spacing_mm.as_ref().unwrap().value().unwrap(), back)
+    };
+    let (narrow, back) = spacing(1.0, json!({"fillType": "satin", "satinSpacing": 0.7}));
+    assert_eq!((narrow, &back["satinSpacingMode"], &back["satinSpacing"]), (0.49, &json!("auto"), &json!(0.7)));
+    assert_eq!(spacing(5.0, json!({"fillType": "satin"})).0, 0.37);
+    assert_eq!(spacing(5.0, json!({"fillType": "satin", "satinAutoSpacingPct": 200})).0, 0.74);
+    assert_eq!(spacing(5.0, json!({"fillType": "satin", "satinSpacingMode": "fixed", "satinSpacing": 0.5})).0, 0.5);
+}
+
+/// Left alone it starts and ends where it likes, and then jumps to the next object.
+#[test]
+fn a_satin_ends_on_the_way_to_the_next() {
+    let (root, _) = write(&other(json!([bar("a", 0.0, json!({})), bar("b", 5.0, json!({"entry": [6.5, 20.0]})), bar("c", -5.0, json!({}))])));
+    let at = |i: usize, k: &str| { let p = &root["log"][i]["payload"]["fillParams"][k]; [p["x"].as_f64().unwrap(), p["y"].as_f64().unwrap()] };
+    // The design is in the middle of the hoop now, so only the way from one to the next is compared.
+    let way = |p: [f64; 2], q: [f64; 2]| [q[0] - p[0], q[1] - p[1]];
+    assert_eq!(way(at(0, "exitPoint"), at(1, "entryPoint")), [3.5, 0.0]);
+    assert_eq!(way(at(1, "entryPoint"), at(1, "exitPoint")), [-1.5, 0.0]);
+    // The first and the last thread come from nowhere and go nowhere.
+    let said = |i: usize, k: &str| !root["log"][i]["payload"]["fillParams"][k].is_null();
+    assert_eq!([said(0, "entryPoint"), said(2, "entryPoint"), said(2, "exitPoint")], [false, true, false]);
+    // Its own are left alone.
+    let own = read(&[column(&[[0.0, 0.0], [0.0, 20.0]], &[[5.0, 0.0], [5.0, 20.0]], json!({"fillType": "satin"}))]);
+    assert!(write(&own).0["log"][0]["payload"]["fillParams"].get("exitPoint").is_none());
+}
+
+/// It only stops for another color.
+#[test]
+fn a_stop_gets_a_color_that_looks_the_same() {
+    let stop = json!({"after": "stop"});
+    let (root, said) = write(&other(json!([bar("a", 0.0, stop.clone()), bar("b", 5.0, json!({})), bar("c", 10.0, stop), bar("d", 15.0, json!({}))])));
+    let colors: Vec<&str> = (0..4).map(|i| root["log"][i]["payload"]["color"].as_str().unwrap()).collect();
+    assert_eq!(colors, ["#c0b085", "#c0b084", "#c0b084", "#c0b085"]);
+    assert_eq!(root["genesis"]["palette"].as_array().unwrap().len(), 2);
+    assert_eq!(codes(&said), ["color-changed"; 2]);
+}
+
+/// A thread that goes back over the satin it comes from shows. One that the next object covers doesn't.
+#[test]
+fn threads_that_show_are_cut() {
+    let cut = |next: Value| {
+        let (root, _) = write(&other(json!([bar("a", 0.0, json!({})), next])));
+        root["log"].as_array().unwrap().iter().any(|e| e["type"] == "connection.set_override" && e["payload"]["type"] == "trim")
+    };
+    let run = |d: &str| json!({"id": "r", "type": "run", "thread": "a", "path": d, "stitch": {"length_mm": 2.5}});
+    assert!(cut(run("M 1,12 L 1,5")));
+    assert!(!cut(run("M 2.5,20 L 9,20")));
+    assert!(!cut(json!({"id": "f", "type": "fill", "thread": "a", "areas": [{"outline": "M -1,10 L 9,10 L 9,30 L -1,30 Z"}], "entry": [1.0, 15.0], "stitch": {"spacing_mm": 0.3}})));
+}

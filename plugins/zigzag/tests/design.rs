@@ -317,3 +317,78 @@ fn a_satin_starts_and_ends_where_it_should() {
     let (words, _, said) = satin(["M 0,0 L 20,0", "M 0,4 L 20,4"], &[], serde_json::json!({"entry": [5.0, 4.0], "exit": [15.0, 2.0], "stitch": {"spacing_mm": 0.4, "short_stitch_inset": 0.0}}));
     assert_eq!((word(&words, "st"), word(&words, "en"), word(&words, "ss"), said.len()), (Some(0.25), Some(0.75), Some(0.0), 0), "{words} {said:?}");
 }
+
+/// It takes no more pull compensation than a tenth of the width, so the sides move for the rest.
+#[test]
+fn more_pull_than_zigzag_takes() {
+    let pull = |mm: f64| satin(["M 0,0 L 20,0", "M 0,2 L 20,2"], &[], serde_json::json!({"stitch": {"spacing_mm": 0.4, "pull_mm": [mm, mm]}}));
+    let (_, d, said) = pull(0.15);
+    assert!(d.contains("M 0,2") && said.is_empty(), "{d} {said:?}");
+    let (_, d, said) = pull(0.5);
+    let sides: Vec<f64> = d.split(['M', 'L']).filter_map(|p| p.split(',').nth(1)?.trim().parse().ok()).collect();
+    assert_eq!((sides.iter().copied().fold(9.0, f64::min), sides.iter().copied().fold(-9.0, f64::max)), (-0.25, 2.25), "{d}");
+    assert_eq!(said, ["sides-moved"]);
+}
+
+/// What another program comes to by itself is not what ZigZag would.
+#[test]
+fn automatic_settings_of_another_program() {
+    let auto = |wide: f64, size: serde_json::Value| {
+        satin(["M 0,0 L 20,0", &format!("M 0,{wide} L 20,{wide}")], &[], serde_json::json!({"stitch": {"spacing_mm": size}, "underlay": "auto"}))
+    };
+    let (words, _, said) = auto(3.0, serde_json::json!({"auto": true, "value": 0.8, "scale": 2.0}));
+    assert_eq!((word(&words, "s"), said.as_slice()), (Some(0.8), &["auto-became-fixed".to_string()][..]), "{words}");
+    let (words, _, said) = auto(3.0, serde_json::json!({"auto": true, "value": 0.41}));
+    assert_eq!((word(&words, "s"), words.contains("_ul="), said.len()), (None, false, 0), "{words}");
+    // Under a narrow one ZigZag sews nothing by itself.
+    let (words, _, said) = auto(1.2, serde_json::json!({"auto": true}));
+    assert!(words.contains("_ul=center_") && said == ["auto-became-fixed"], "{words} {said:?}");
+}
+
+/// Rows that spread out: as many as before, and the same again on the way back.
+#[test]
+fn a_fill_that_opens_up() {
+    let fill = |from: f64, to: f64| {
+        let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(intent()).unwrap()).unwrap();
+        doc["objects"] = serde_json::json!([{"id": "x", "type": "fill", "thread": doc["objects"][0]["thread"], "areas": [{"outline": "M 0,0 L 20,0 L 20,20 L 0,20 Z"}],
+            "stitch": {"spacing_mm": from, "spacing_end_mm": to, "angle_deg": 0.0}, "underlay": [{"type": "edge"}]}]);
+        let d = tempfile::tempdir().unwrap();
+        let file = d.path().join("a.zigzag.svg");
+        let said: Vec<String> = plugin().write(&parse(&doc.to_string()).unwrap(), &file).unwrap().into_iter().map(|w| w.code).collect();
+        let text = std::fs::read_to_string(&file).unwrap();
+        let words = text.split(" id=\"").nth(1).unwrap().split('"').next().unwrap().to_string() + "_";
+        let s = plugin().read(&file).unwrap().objects.unwrap()[0].stitch.clone().unwrap();
+        (words, said, s.spacing_mm.as_ref().and_then(Size::value).unwrap(), s.spacing_end_mm.unwrap())
+    };
+    let (words, said, from, to) = fill(0.3, 0.6);
+    assert_eq!((word(&words, "s"), word(&words, "fade"), said.as_slice()), (Some(0.3), Some(61.0), &["spacing-changed".to_string()][..]), "{words}");
+    assert!(words.contains("_fu=walk_") && from == 0.3 && (to - 0.6).abs() < 0.01, "{words} {from} {to}");
+    let (words, _, from, to) = fill(0.6, 0.3);
+    assert!(word(&words, "fade") == Some(-61.0) && (from - 0.6).abs() < 0.01 && to == 0.3, "{words} {from} {to}");
+    // Never to bare cloth.
+    assert_eq!(word(&fill(0.25, 5.0).0, "fade"), Some(90.0));
+}
+
+/// Two sides and the lines across, as ZigZag draws them.
+fn sides_of(d: &str) -> Object {
+    read(&format!("<path id=\"a_satin_rails=1+2_s=0.4\" d=\"{d}\" fill=\"none\" stroke=\"#aa2233\"/>")).objects.unwrap().remove(0)
+}
+
+/// The end of a ring that is open by a hair is as near to the start of the other side as to its end.
+#[test]
+fn the_sides_of_a_ring_run_the_same_way() {
+    let o = sides_of("M 20,10 L 20,20 L 5,20 L 5,5 L 20,5 L 20,9.9 M 18,9.95 L 18,18 L 7,18 L 7,7 L 18,7 L 18,10.2 M 20.1,15 L 17.9,15 M 4.9,12 L 7.1,12");
+    assert_eq!(paths_start(&o), [[20.0, 10.0], [18.0, 9.95]]);
+    assert!(spacing(&o).unwrap() > 0.3, "{:?}", spacing(&o));
+}
+fn paths_start(o: &Object) -> Vec<[f64; 2]> {
+    let first = |r: &String| { let n: Vec<f64> = r.split([' ', ',']).filter_map(|w| w.parse().ok()).collect(); [n[0], n[1]] };
+    o.rails.as_ref().unwrap().iter().map(first).collect()
+}
+
+/// A line that goes on past its side also crosses the next turn of a spiral, which is closer.
+#[test]
+fn a_line_across_belongs_to_its_own_turn() {
+    let o = sides_of("M 0,0 L 0,22 L 12,22 L 12,-7 L 2.05,-7 L 2.05,15 M 2,0 L 2,20 L 10,20 L 10,-5 L 4.05,-5 L 4.05,15 M -0.1,10 L 2.1,10 M 6,22.1 L 6,19.9 M 7,-7.1 L 7,-4.9");
+    assert_eq!(o.rungs, [[[0.0, 10.0], [2.0, 10.0]], [[6.0, 22.0], [6.0, 20.0]], [[7.0, -7.0], [7.0, -5.0]]]);
+}

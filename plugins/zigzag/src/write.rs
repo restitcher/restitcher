@@ -9,6 +9,10 @@ use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
 
 const MARGIN: f64 = 5.0;
+/// ZigZag makes a satin wider on each side by this share of its width at most, whatever its pull compensation says.
+pub const MOST_PULL: f64 = 0.1;
+/// Less than this on each side, as a share of the width, can't be seen. Then the sides stay the curves they are.
+const SHORT: f64 = 0.03;
 
 struct Element<'a> {
     object: &'a Object,
@@ -201,7 +205,7 @@ impl Element<'_> {
         }
         self.ends()?;
         let locks = [&s.lock_start, &s.lock_end].into_iter().any(Option::is_some);
-        if s.min_length_mm.is_some() || s.push_mm.is_some_and(|v| v != 0.0) || s.spacing_end_mm.is_some() || locks {
+        if s.min_length_mm.is_some() || s.push_mm.is_some_and(|v| v != 0.0) || s.spacing_end_mm.is_some() && self.kind != "fill" || locks {
             self.warn("setting-left-out", Severity::Lost, "shortest stitch, longer ends, rows that spread out, or the kind of knot");
         }
         Ok(look)
@@ -240,6 +244,10 @@ impl Element<'_> {
     fn pull(&mut self, s: &Stitch, width: Option<f64>, usual: f64) {
         let mm = s.pull_mm.unwrap_or_default();
         let percent = s.pull_percent.unwrap_or_default();
+        // What its own setting came to, so that stays as it was.
+        if self.own && width.is_some() && mm == [0.0; 2] && percent == [MOST_PULL * 100.0; 2] {
+            return;
+        }
         if s.pull_mm.is_none() && percent == [0.0; 2] {
             return;
         }
@@ -263,6 +271,17 @@ impl Element<'_> {
         (s.pull_mm, s.pull_percent) = (Some([0.0; 2]), None);
         self.warn("sides-moved", Severity::Changed, "the pull compensation differs from side to side or makes the satin narrower; the sides were moved instead");
         Some(new)
+    }
+
+    /// How much a satin has to be wider on each side, where it is this wide, so that it is sewn as wide as it should be: ZigZag leaves out
+    /// the part of the compensation that is more than a share of the width.
+    fn short(s: &Stitch, width: f64) -> f64 {
+        let (mm, percent) = (s.pull_mm.unwrap_or_default()[0], s.pull_percent.unwrap_or_default()[0]);
+        ((mm + width * percent / 100.0 - MOST_PULL * width) / (1.0 + 2.0 * MOST_PULL)).max(0.0)
+    }
+
+    fn widened(&mut self) {
+        self.warn("sides-moved", Severity::Changed, "ZigZag compensates a narrow satin by no more than a tenth of its width on each side; the satin is wider instead");
     }
 
     /// ZigZag has one inset, one length and one spacing for everything underneath.
@@ -330,12 +349,27 @@ impl Element<'_> {
         // Theirs turns clockwise, ours the other way.
         let angle = 0.0 - s.angle_deg.unwrap_or(0.0);
         self.size("a", "angle", Some(angle), 0.0, [-360.0, 360.0]);
-        self.size("s", "spacing", s.spacing_mm.as_ref().and_then(Size::value), spacing, [0.05, 20.0]);
+        let mut first = s.spacing_mm.as_ref().and_then(Size::value);
+        if let Some(end) = s.spacing_end_mm.filter(|e| *e > 0.0 && self.kind == "fill") {
+            let start = first.unwrap_or(spacing);
+            // All the way would be bare cloth at the end, which no last spacing means.
+            let part = fade(end.max(start) / end.min(start)).min(if self.own { 1.0 } else { 0.9 });
+            first = Some(end.min(start));
+            if part > 0.001 {
+                self.set.insert("fade".into(), (if end < start { -100.0 } else { 100.0 } * part).round().to_string());
+                if !self.own {
+                    self.warn("spacing-changed", Severity::Changed, "the rows still spread out across the shape, with the same amount of thread, but ZigZag does most of it in the middle");
+                }
+            }
+        }
+        self.size("s", "spacing", first, spacing, [0.05, 20.0]);
         self.size("l", "stitch length", s.length_mm.as_ref().and_then(Size::value), f.length, [0.3, 12.0]);
         self.size("stagger", "stagger", s.stagger.map(f64::from), 4.0, [1.0, 12.0]);
         self.pull(s, None, f.fill_pull);
         if let Some(Underlays::List(list)) = &o.underlay {
-            self.under(list, &[(UnderlayKind::Edge, "walk"), (UnderlayKind::Rows, "rows")], f.fill_underlay(), "fu", [f.under, 3.0]);
+            // It sews none by itself under rows that spread out.
+            let usual = if self.set.contains_key("fade") { "none" } else { f.fill_underlay() };
+            self.under(list, &[(UnderlayKind::Edge, "walk"), (UnderlayKind::Rows, "rows")], usual, "fu", [f.under, 3.0]);
             if let Some(a) = list.iter().find(|u| u.kind == UnderlayKind::Rows).and_then(|u| u.angle_deg) {
                 // Rows run both ways, so 100 degrees across is the same as -80.
                 let across = 90.0 - (90.0 - (-a - angle)).rem_euclid(180.0);
@@ -355,29 +389,55 @@ impl Element<'_> {
         } else if let Some(line) = &o.center {
             self.d = line.clone();
             let w = o.width_mm.unwrap_or(1.0);
-            ((false, w), w)
+            let more = if self.own { 0.0 } else { Self::short(&s, w) };
+            if more > SHORT * w {
+                self.widened();
+                ((false, round(w + 2.0 * more)), w)
+            } else {
+                ((false, w), w)
+            }
         } else {
             let drawn = o.rails.as_ref().ok_or(format!("{}: a satin without sides", o.id))?;
-            let new = self.sides(drawn, &mut s);
+            let mut new = self.sides(drawn, &mut s);
+            if new.is_none() && !self.own {
+                let wide = mean_width(drawn)?;
+                if Self::short(&s, wide) > SHORT * wide {
+                    new = moved(drawn, &o.rungs, |w| [Self::short(&s, w); 2]);
+                    if new.is_some() {
+                        self.widened();
+                    }
+                }
+            }
             let (rails, rungs) = new.as_ref().map_or((drawn, &o.rungs), |n| (&n.0, &n.1));
             let sides: Vec<Vec<Point>> = rails.iter().filter_map(|r| Some(paths(r).ok()?.first()?.points())).collect();
             // ZigZag counts a rung only where it crosses both rails, each farther along than the one before. One that ends on a rail is left out.
             let [a, b] = sides.as_slice() else { return Err(format!("{}: a satin without sides", o.id)) };
             let on_side = |p: Point, side: &[Point]| if touches(p, side) { p } else { at(along(p, side), side) };
             let rungs = apart(rungs.iter().map(|r| on_rails(r, a, b)).map(|[p, q]| [on_side(p, a), on_side(q, b)]).collect(), &sides);
+            let rungs = if crossed(a, b) { between(rungs, a, b) } else { rungs };
             let drawn_across = rungs.iter().map(|r| {
                 let far = longer(r, 0.1);
                 format!("M {},{} L {},{}", round(far[0][0]), round(far[0][1]), round(far[1][0]), round(far[1][1]))
             });
             self.d = rails.iter().cloned().chain(drawn_across).collect::<Vec<_>>().join(" ");
             self.set.insert("rails".into(), "1+2".into());
-            let far = |t: f64| length(&[at(length(a) * t, a), at(length(b) * t, b)]);
-            let wide = (0..=20).map(|i| far(f64::from(i) / 20.0)).sum::<f64>() / 21.0;
+            let wide = mean_width(drawn)?;
             let more = longer_way(rails, &rungs)?;
-            // Automatic stays automatic, unless that would be far too much thread.
+            // Automatic stays automatic, unless that would be far too much thread, or not what the other program came to by itself.
+            let usual = f.satin_spacing(wide);
+            let came_to = match &s.spacing_mm {
+                Some(Size::Auto { value: Some(v), .. }) => *v,
+                Some(Size::Auto { scale: Some(k), .. }) => usual * k,
+                _ => usual,
+            };
+            let other = s.spacing_mm.as_ref().is_some_and(Size::is_auto) && !self.own && more <= 1.3 && (came_to / usual - 1.0).abs() > 0.05;
+            if other {
+                s.spacing_mm = Some(Size::Fixed(came_to));
+                self.warn("auto-became-fixed", Severity::Changed, "an automatic spacing became the number it came to; ZigZag's own would be another one");
+            }
             let fixed = matches!(s.spacing_mm, Some(Size::Fixed(_)));
             if fixed || !self.own && more > 1.3 {
-                s.spacing_mm = Some(Size::Fixed(s.spacing_mm.as_ref().and_then(Size::value).unwrap_or(f.satin_spacing(wide)) * more));
+                s.spacing_mm = Some(Size::Fixed(s.spacing_mm.as_ref().and_then(Size::value).unwrap_or(came_to) * more));
             }
             if !fixed && matches!(s.spacing_mm, Some(Size::Fixed(_))) {
                 self.warn("spacing-changed", Severity::Changed, "an automatic spacing became a number: ZigZag would follow the longer side, which is jagged or at a slant, with far too much thread");
@@ -405,9 +465,57 @@ impl Element<'_> {
         if let Some(Underlays::List(list)) = &o.underlay {
             let words = [(UnderlayKind::Center, "center"), (UnderlayKind::Edge, "contour"), (UnderlayKind::Zigzag, "zigzag")];
             self.under(list, &words, f.satin_underlay(wide), "ul", [3.0, 2.5]);
+        } else if o.underlay.is_some() && !self.own && (1.0..f.under_from).contains(&wide) {
+            // Its own choice here would be none at all.
+            self.set.insert("ul".into(), "center".into());
+            self.warn("auto-became-fixed", Severity::Changed, "automatic underlay became a center line; ZigZag's own choice would be none under a satin this narrow");
         }
         Ok(look)
     }
+}
+
+/// How far a fill fades (1: to bare cloth) so that it has as many rows as one that spreads out evenly to so many times its first spacing.
+fn fade(times: f64) -> f64 {
+    if times < 1.001 { 0.0 } else { (2.0 - 2.0 * times.ln() / (times - 1.0)).min(1.0) }
+}
+
+/// The other way around: how many times its first spacing the last one is.
+pub fn times(part: f64) -> f64 {
+    let (mut low, mut high) = (1.0, 4.0);
+    for _ in 0..40 {
+        let middle = (low + high) / 2.0;
+        *(if fade(middle) < part { &mut low } else { &mut high }) = middle;
+    }
+    low
+}
+
+/// Would ZigZag turn the second side around? It does where that brings the ends closer together, unless several lines across say otherwise.
+fn crossed(a: &[Point], b: &[Point]) -> bool {
+    let far = |p: Point, q: Point| length(&[p, q]);
+    let (a0, a1, b0, b1) = (a[0], a[a.len() - 1], b[0], b[b.len() - 1]);
+    far(a0, a1).max(far(b0, b1)) > 0.05 && far(a0, b1) + far(a1, b0) < far(a0, b0) + far(a1, b1)
+}
+
+/// The lines across, and one more between every two.
+fn between(rungs: Vec<[Point; 2]>, a: &[Point], b: &[Point]) -> Vec<[Point; 2]> {
+    let mut marks: Vec<[f64; 2]> = rungs.iter().map(|r| [along(r[0], a), along(r[1], b)]).chain([[0.0; 2], [length(a), length(b)]]).collect();
+    marks.sort_by(|x, y| x[0].total_cmp(&y[0]).then(x[1].total_cmp(&y[1])));
+    while marks.len() < 5 {
+        let more: Vec<[f64; 2]> = marks.windows(2).map(|w| [0, 1].map(|i| (w[0][i] + w[1][i]) / 2.0)).collect();
+        marks.extend(more);
+        marks.sort_by(|x, y| x[0].total_cmp(&y[0]).then(x[1].total_cmp(&y[1])));
+    }
+    marks[1..marks.len() - 1].iter().map(|m| [at(m[0], a), at(m[1], b)]).collect()
+}
+
+fn mean_width(rails: &[String; 2]) -> Result<f64, String> {
+    let sides = [paths(&rails[0])?, paths(&rails[1])?].concat();
+    let [a, b] = [0, 1].map(|i| sides.get(i).map(Path::points).unwrap_or_default());
+    if a.is_empty() || b.is_empty() {
+        return Ok(0.0);
+    }
+    let far = |t: f64| length(&[at(length(&a) * t, &a), at(length(&b) * t, &b)]);
+    Ok((0..=20).map(|i| far(f64::from(i) / 20.0)).sum::<f64>() / 21.0)
 }
 
 /// How much longer a satin is for ZigZag, which follows the longer side from rung to rung, than at a right angle to the stitches.

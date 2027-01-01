@@ -1,6 +1,7 @@
+use crate::write::MOST_PULL;
 use crate::tokens::{merged, Fabric, Set, Words};
 use embroidery_intent::*;
-use plugin_common::geometry::{areas, at, frame, length, on_rails, parse, rails, round, round2, Matrix, Path, Seg};
+use plugin_common::geometry::{areas, at, frame, length, longer, on_rails, parse, rails, round, round2, Matrix, Path, Seg};
 use plugin_common::overlap::{area, ground, left, meet, Shapes};
 use plugin_common::svg::{open, page, path_data, transform, Style};
 use roxmltree::Node;
@@ -14,6 +15,8 @@ pub const GUIDES: &str = "data-zigzag-satin";
 pub const WHOLE: &str = "whole";
 /// Where the middle of the hoop is on the drawing, in tenths of a millimetre. ZigZag puts a design without it in the middle.
 pub const PLACE: &str = "data-zigzag-hoop-origin";
+/// Two ends this close together make a ring, for ZigZag.
+const RING: f64 = 0.5;
 const INK: &str = "http://inkstitch.org/namespace";
 
 /// Is this drawing meant for ZigZag? It says so itself once it was saved there. Before that only the names of the shapes do.
@@ -348,9 +351,15 @@ impl Reader {
         let rings = kind == "contour";
         // Theirs turns clockwise, ours the other way.
         let angle = 0.0 - number(set, "a").unwrap_or(0.0);
+        let first = number(set, "s").unwrap_or(if rings { 0.45 } else { f.fill });
+        // Its rows open up across the shape, or for a number below zero the other way around.
+        let part = number(set, "fade").filter(|p| kind == "fill" && !set.contains_key("stops") && p.abs() >= 1.0).map(|p| p.clamp(-100.0, 100.0) / 100.0);
+        let last = part.map(|p| (first * crate::write::times(p.abs()) * 1e4).round() / 1e4);
+        let (start, end) = if part.is_some_and(|p| p < 0.0) { (last.unwrap_or(first), Some(first)) } else { (first, last) };
         let s = Stitch {
             angle_deg: Some(angle),
-            spacing_mm: Some(Size::Fixed(number(set, "s").unwrap_or(if rings { 0.45 } else { f.fill }))),
+            spacing_mm: Some(Size::Fixed(start)),
+            spacing_end_mm: end,
             length_mm: Some(Size::Fixed(number(set, "l").unwrap_or(f.length))),
             rows: match (rings, set.get("follow").map(String::as_str)) {
                 (true, Some("circle")) => Some(Rows::Round),
@@ -362,7 +371,7 @@ impl Reader {
             ..Default::default()
         };
         let inset = Some(number(set, "ui").unwrap_or(0.4));
-        let passes = if set.get("u").is_some_and(|u| u == "0") { "none" } else { set.get("fu").map_or(f.fill_underlay(), String::as_str) };
+        let passes = if set.get("u").is_some_and(|u| u == "0") { "none" } else { set.get("fu").map_or(if part.is_some() { "none" } else { f.fill_underlay() }, String::as_str) };
         let under = passes.split(['+', '|', '/']).filter_map(|p| match p {
             "walk" | "w" => Some(Underlay {
                 kind: UnderlayKind::Edge,
@@ -390,12 +399,16 @@ impl Reader {
         let f = self.fabric;
         // A zigzag there has three times the distance it says.
         let open = if set.get("style").is_some_and(|s| s.starts_with('z')) { 3.0 } else { 1.0 };
+        // It never makes a satin wider by more than a share of its width.
+        let pull = number(set, "pc").unwrap_or(f.satin_pull);
+        let most = pull > MOST_PULL * width;
         let s = Stitch {
             spacing_mm: Some(match number(set, "s") {
                 Some(v) => Size::Fixed(round(v * open)),
                 None => Size::Auto { auto: true, value: Some(round(f.satin_spacing(width) * open)), scale: None },
             }),
-            pull_mm: Some([number(set, "pc").unwrap_or(f.satin_pull); 2]),
+            pull_mm: Some([if most { 0.0 } else { pull }; 2]),
+            pull_percent: most.then_some([MOST_PULL * 100.0; 2]),
             split_mm: Some(number(set, "split").unwrap_or(7.0)).filter(|v| *v > 0.0).map(|v| Size::Fixed(v.max(3.0))),
             short_stitch_inset: set.get("ss").filter(|v| *v == "0").map(|_| 0.0),
             pattern: set.get("style").is_some_and(|s| s.starts_with('s') && s != "satin").then(|| "parallel".into()),
@@ -481,15 +494,12 @@ impl Reader {
         if said.is_none() && (la.min(lb) < la.max(lb) * 0.4 || apart(0.5) > 15.0) {
             return None;
         }
-        let near = |p: Point, q: Point| length(&[p, q]);
-        let tips = |i: usize| (points[i][0], points[i][points[i].len() - 1]);
-        let ((a0, a1), (b0, b1)) = (tips(a), tips(b));
-        let turned = !paths[a].closed && near(a0, b1) + near(a1, b0) < near(a0, b0) + near(a1, b1);
+        let drawn: Vec<&[Point]> = points.iter().enumerate().filter(|(i, p)| *i != a && *i != b && length(p) > 0.01).map(|(_, p)| p.as_slice()).collect();
+        let (turned, mut rungs) = pair(&points[a], &points[b], paths[a].closed && paths[b].closed, &drawn);
+        rungs = rungs.into_iter().map(|r| r.map(round2)).collect();
         let second = if turned { paths[b].reversed() } else { paths[b].clone() };
         let other = second.points();
         let wide = (0..=20).map(|i| i as f64 / 20.0).map(|t| length(&[at(la * t, &points[a]), at(lb * t, &other)])).sum::<f64>() / 21.0;
-        let rungs = points.iter().enumerate().filter(|(i, p)| *i != a && *i != b && length(p) > 0.01);
-        let rungs: Vec<[Point; 2]> = rungs.map(|(_, p)| on_rails(p, &points[a], &other).map(round2)).collect();
         let rails = [paths[a].text(), second.text()];
         let mut o = self.satin(set, wide);
         let more = crate::write::longer_way(&rails, &rungs).unwrap_or(1.0);
@@ -564,8 +574,91 @@ impl Reader {
     }
 }
 
+/// Does the second side run the other way, and where do the lines across begin and end? As ZigZag has it: of all the places where
+/// they cross the sides, those that go forward along both together, and the shortest of them where a column bends back beside itself.
+fn pair(a: &[Point], b: &[Point], closed: bool, drawn: &[&[Point]]) -> (bool, Vec<[Point; 2]>) {
+    let back: Vec<Point> = b.iter().rev().copied().collect();
+    let near = |p: Point, q: Point| length(&[p, q]);
+    let (a0, a1, b0, b1) = (a[0], a[a.len() - 1], b[0], b[b.len() - 1]);
+    let around = |l: &[Point]| l.iter().zip(l.iter().cycle().skip(1)).map(|(p, q)| p[0] * q[1] - p[1] * q[0]).sum::<f64>() > 0.0;
+    if closed || a.len() > 3 && b.len() > 3 && near(a0, a1) < RING && near(b0, b1) < RING {
+        // A ring has no ends to go by. One that is closed is turned where the sides are paired.
+        let turned = !closed && around(a) != around(b);
+        let b = if turned { &back } else { b };
+        return (turned, drawn.iter().map(|r| on_rails(r, a, b)).collect());
+    }
+    let turned = near(a0, b1) + near(a1, b0) < near(a0, b0) + near(a1, b1);
+    let (first, second) = if turned { (back.as_slice(), b) } else { (b, back.as_slice()) };
+    let steps = in_step(a, first, drawn);
+    if steps.iter().filter(|s| s.is_some()).count() < drawn.len() {
+        let other = in_step(a, second, drawn);
+        if other.iter().flatten().count() > steps.iter().flatten().count() {
+            return (!turned, other.into_iter().flatten().collect());
+        }
+    }
+    (turned, steps.into_iter().flatten().collect())
+}
+
+/// For every line across: where it lies on the two sides, if it goes forward along both with the others.
+fn in_step(a: &[Point], b: &[Point], drawn: &[&[Point]]) -> Vec<Option<[Point; 2]>> {
+    struct Mark {
+        line: usize,
+        on: [Point; 2],
+        far: [f64; 2],
+        best: (usize, f64, Option<usize>),
+    }
+    let mut marks: Vec<Mark> = vec![];
+    for (line, d) in drawn.iter().enumerate() {
+        let d = longer(d, 0.02);
+        let (on_a, on_b) = (crossings(&d, a), crossings(&d, b));
+        for (p, x) in &on_a {
+            marks.extend(on_b.iter().map(|(q, y)| Mark { line, on: [*p, *q], far: [*x, *y], best: (1, length(&[*p, *q]), None) }));
+        }
+    }
+    marks.sort_by(|m, n| m.far[0].total_cmp(&n.far[0]).then(n.far[1].total_cmp(&m.far[1])));
+    let better = |m: (usize, f64), n: (usize, f64)| m.0 > n.0 || m.0 == n.0 && m.1 < n.1 - 1e-9;
+    for i in 0..marks.len() {
+        let wide = marks[i].best.1;
+        for j in 0..i {
+            let (m, n) = (&marks[i], &marks[j]);
+            let more = (n.best.0 + 1, n.best.1 + wide);
+            if n.far[0] < m.far[0] && n.far[1] < m.far[1] && n.line != m.line && better(more, (m.best.0, m.best.1)) {
+                marks[i].best = (more.0, more.1, Some(j));
+            }
+        }
+    }
+    let mut out = vec![None; drawn.len()];
+    let mut last = (0..marks.len()).reduce(|i, j| if better((marks[j].best.0, marks[j].best.1), (marks[i].best.0, marks[i].best.1)) { j } else { i });
+    while let Some(i) = last {
+        out[marks[i].line] = Some(marks[i].on);
+        last = marks[i].best.2;
+    }
+    out
+}
+
+/// Where a line crosses a side, and how far along the side that is.
+fn crossings(line: &[Point], side: &[Point]) -> Vec<(Point, f64)> {
+    let (mut out, mut far) = (vec![], 0.0);
+    for s in side.windows(2) {
+        let e = [s[1][0] - s[0][0], s[1][1] - s[0][1]];
+        for l in line.windows(2) {
+            let (d, f) = ([l[1][0] - l[0][0], l[1][1] - l[0][1]], [s[0][0] - l[0][0], s[0][1] - l[0][1]]);
+            let den = d[0] * e[1] - d[1] * e[0];
+            let (t, u) = ((f[0] * e[1] - f[1] * e[0]) / den, (f[0] * d[1] - f[1] * d[0]) / den);
+            if den != 0.0 && (0.0..=1.0).contains(&t) && (0.0..=1.0).contains(&u) {
+                out.push(([s[0][0] + u * e[0], s[0][1] + u * e[1]], far + u * e[0].hypot(e[1])));
+            }
+        }
+        far += e[0].hypot(e[1]);
+    }
+    out
+}
+
 /// A setting that has its place in the format, or that became something else on the way. The rest stays under `ext.zigzag`.
 fn known(o: &Object, key: &str, value: &str) -> bool {
+    if key == "pc" && o.stitch.as_ref().is_some_and(|s| s.pull_percent.is_some()) {
+        return false;
+    }
     let everywhere = "o t trim stop trimbefore hide inherit";
     let list = match (key, o.kind) {
         ("kind", _) => return matches!(value, "fill" | "satin" | "run" | "manual" | "contour" | "applique"),
@@ -573,6 +666,7 @@ fn known(o: &Object, key: &str, value: &str) -> bool {
         ("st", _) => return o.entry.is_some(),
         ("en", _) => return o.exit.is_some(),
         ("ss", ObjectKind::Satin) => return value == "0",
+        ("fade", ObjectKind::Fill) => return o.stitch.as_ref().is_some_and(|s| s.spacing_end_mm.is_some()),
         ("follow", ObjectKind::Fill) => return matches!(value, "shape" | "circle"),
         (_, ObjectKind::Satin) => "s u ul pc us ui ulen split rails w tack cover step material place2",
         (_, ObjectKind::Fill) => "a s l u fu pc us ui ulen ua stagger",

@@ -1,7 +1,7 @@
 use crate::parts::{matrix, path, way, Settings, BORDER, CONNECTED, JUMP, NEWER};
 use crate::replay::Design;
 use embroidery_intent::*;
-use plugin_common::geometry::{areas, length, round, round2, Matrix, Path, Seg};
+use plugin_common::geometry::{areas, at, length, parse, round, round2, Matrix, Path, Seg};
 use plugin_common::overlap::{gap, ground};
 use plugin_common::pairs::lines;
 use serde_json::{Map, Value};
@@ -68,6 +68,30 @@ pub fn read(root: &Value) -> Result<Document, String> {
     r.doc.objects = Some(objects);
     plugin_common::place::put(&mut r.doc, [0.0; 2])?;
     Ok(r.doc)
+}
+
+/// The spacing Bold Bobbin comes to by itself: the wider the satin, the closer. Measured in its own stitches (1.5.0),
+/// where pull compensation makes no difference to it.
+fn automatic(width: f64) -> f64 {
+    let found = [[0.5, 0.51], [1.0, 0.49], [1.5, 0.47], [2.2, 0.45], [3.0, 0.42], [4.0, 0.4], [5.0, 0.37], [6.0, 0.36], [7.0, 0.34]];
+    let i = found.partition_point(|p| p[0] < width);
+    match (i.checked_sub(1).map(|i| found[i]), found.get(i)) {
+        (Some(a), Some(b)) => a[1] + (b[1] - a[1]) * (width - a[0]) / (b[0] - a[0]),
+        (Some(a), None) => a[1],
+        _ => found[0][1],
+    }
+}
+
+/// How wide a satin is on average.
+fn wide(o: &Object) -> Option<f64> {
+    let Some([a, b]) = &o.rails else { return o.width_mm };
+    let sides = [a, b].map(|r| parse(r, Matrix::scale(1.0, 1.0)).ok().and_then(|p| p.first().map(Path::points)).unwrap_or_default());
+    let [a, b] = sides;
+    if a.len() < 2 || b.len() < 2 {
+        return None;
+    }
+    let across = |t: f64| length(&[at(length(&a) * t, &a), at(length(&b) * t, &b)]);
+    Some((0..=20).map(|i| across(f64::from(i) / 20.0)).sum::<f64>() / 21.0)
 }
 
 /// The settings of a new text. A letter only has the ones that are different.
@@ -511,7 +535,8 @@ impl Reader {
         // The slanted stitches of a zigzag are twice as far apart. Its name stays with the object.
         let step = if set.is("satinBorder", "zigzag") { 2.0 } else { 1.0 };
         let scale = set.number("satinAutoSpacingPct").map(|v| v * step / 100.0);
-        let value = set.number("satinSpacing").map(|v| round(v * step));
+        let told = set.number("satinSpacing");
+        let value = if auto { wide(o).map(|w| round(automatic(w) * scale.unwrap_or(step))) } else { told.map(|v| round(v * step)) };
         set.word("satinFill");
         set.number("satinWidth");
         o.stitch = Some(Stitch {
@@ -537,6 +562,10 @@ impl Reader {
         }
         o.underlay = Some(if manual { Underlays::List(list) } else { Underlays::Auto("auto".into()) });
         self.finish(o, set, m);
+        // It isn't used while the spacing is automatic, but it comes back when that is turned off.
+        if let Some(v) = told.filter(|_| auto) {
+            o.ext.entry("vemb".into()).or_default().insert("satinSpacing".into(), v.into());
+        }
     }
 
     /// How the thread gets to the next object: as told, else as far as it is.

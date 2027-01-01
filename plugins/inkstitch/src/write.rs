@@ -3,7 +3,7 @@ use plugin_common::overlap::{area, gap, ground, pieces, Shapes};
 use plugin_common::pairs::needed;
 use plugin_common::geometry::{at, frame, apart, length, longer, parse, round2, round, settled, touches, Matrix};
 use crate::pinch::inset;
-use crate::read::{INK, ORIGIN, PARALLEL, PATTERNS};
+use crate::read::{crossed, INK, REVERSE, THINNEST, ORIGIN, PARALLEL, PATTERNS};
 use plugin_common::svg::{escape, INKSCAPE, SODIPODI, XLINK};
 use embroidery_intent::*;
 use std::collections::{BTreeMap, HashMap};
@@ -38,6 +38,8 @@ pub struct Drawing {
     pub low: Point,
     pub high: Point,
     symbols: Vec<&'static str>,
+    /// The narrowest satin that is a line with a width, in mm.
+    thinnest: Option<f64>,
 }
 
 /// Ink/Stitch never cuts within an object, and starts a fill where it likes. So where cutting is automatic, separate parts of a fill become
@@ -82,6 +84,8 @@ pub fn draw(objects: &[Object], palette: &[Thread]) -> Result<Drawing, String> {
     let mut low = [f64::MAX; 2];
     let mut high = [f64::MIN; 2];
     let mut symbols: Vec<&'static str> = vec![];
+    let lines = objects.iter().filter(|o| o.kind == ObjectKind::Satin && o.center.is_some()).filter_map(|o| o.width_mm);
+    let thinnest = lines.min_by(f64::total_cmp);
     for (n, o) in objects.iter().enumerate() {
         let next = objects.get(n + 1).filter(|x| x.thread == o.thread && o.after == Some(After::Auto));
         // A line starts and ends at its own ends, wherever the next shape is; the others where they are close to each other.
@@ -153,7 +157,7 @@ pub fn draw(objects: &[Object], palette: &[Thread]) -> Result<Drawing, String> {
     if low[0] > high[0] {
         (low, high) = ([0.0; 2], [10.0; 2]);
     }
-    Ok(Drawing { body, warnings, low, high, symbols })
+    Ok(Drawing { body, warnings, low, high, symbols, thinnest })
 }
 
 /// The blend of colors a reader found, for the shape as it is now.
@@ -177,7 +181,11 @@ fn gradient(o: &Object, d: &str, id: &str) -> Option<String> {
 
 /// The page around drawings; `view` is x, y, width and height in millimetres.
 pub fn page<'a>(drawings: impl Iterator<Item = &'a Drawing>, view: [f64; 4], extra: &str, body: &str) -> String {
-    let mut symbols: Vec<&str> = drawings.flat_map(|d| d.symbols.iter().copied()).collect();
+    let drawings: Vec<&Drawing> = drawings.collect();
+    let mut symbols: Vec<&str> = drawings.iter().flat_map(|d| d.symbols.iter().copied()).collect();
+    // A satin no wider than this would be sewn as a running stitch. Usually that is 1 mm.
+    let thinnest = drawings.iter().filter_map(|d| d.thinnest).min_by(f64::total_cmp).filter(|w| *w <= 1.0);
+    let thinnest = thinnest.map_or(String::new(), |w| format!("<inkstitch:{THINNEST}>{}</inkstitch:{THINNEST}>", round(w * 0.9)));
     symbols.sort();
     symbols.dedup();
     let defs: String = symbols
@@ -189,7 +197,7 @@ pub fn page<'a>(drawings: impl Iterator<Item = &'a Drawing>, view: [f64; 4], ext
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<svg xmlns=\"http://www.w3.org/2000/svg\" xmlns:xlink=\"{XLINK}\" \
          xmlns:inkscape=\"{INKSCAPE}\" xmlns:sodipodi=\"{SODIPODI}\" xmlns:inkstitch=\"{INK}\" \
          width=\"{w}mm\" height=\"{h}mm\" viewBox=\"{x} {y} {w} {h}\">\n\
-         <metadata><inkstitch:inkstitch_svg_version>3</inkstitch:inkstitch_svg_version></metadata>\n{extra}<defs>{defs}</defs>\n{body}</svg>\n"
+         <metadata><inkstitch:inkstitch_svg_version>3</inkstitch:inkstitch_svg_version>{thinnest}</metadata>\n{extra}<defs>{defs}</defs>\n{body}</svg>\n"
     )
 }
 
@@ -374,6 +382,10 @@ impl Element<'_> {
             format!("M {},{} L {},{}", a[0], a[1], b[0], b[1])
         });
         self.d = shape.chain(rungs).collect::<Vec<_>>().join(" ");
+        // The sides run as they are meant to, also where Ink/Stitch would turn one around.
+        if matches!(rails.as_slice(), [a, b] if crossed(a, b)) {
+            self.set.insert(REVERSE.into(), "none".into());
+        }
         // Ink/Stitch knows two kinds of lines with a width.
         if o.center.is_none() || self.set.get("stroke_method").is_none_or(|m| m != "zigzag_stitch") {
             self.flag("satin_column", true);
