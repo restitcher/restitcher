@@ -397,6 +397,7 @@ impl Reader {
             }),
             pull_mm: Some([number(set, "pc").unwrap_or(f.satin_pull); 2]),
             split_mm: Some(number(set, "split").unwrap_or(7.0)).filter(|v| *v > 0.0).map(|v| Size::Fixed(v.max(3.0))),
+            short_stitch_inset: set.get("ss").filter(|v| *v == "0").map(|_| 0.0),
             pattern: set.get("style").is_some_and(|s| s.starts_with('s') && s != "satin").then(|| "parallel".into()),
             ..Default::default()
         };
@@ -409,7 +410,9 @@ impl Reader {
             "zigzag" | "z" => Some(Underlay {
                 kind: UnderlayKind::Zigzag,
                 inset_mm: inset,
-                spacing_mm: Some(Size::Fixed(number(set, "us").unwrap_or(3.0))),
+                // From one side to the other. Sewn once.
+                spacing_mm: Some(Size::Fixed(number(set, "us").unwrap_or(3.0) * 2.0)),
+                repeats: Some(1),
                 ..Default::default()
             }),
             _ => None,
@@ -448,7 +451,7 @@ impl Reader {
             "skip" => vec![Object::default()],
             "satin" => self.column(paths, set).map_or_else(
                 || {
-                    let one = |p: &Path| Object { center: Some(p.text()), width_mm: Some(round(width)), ..self.satin(set, width) };
+                    let one = |p: &Path| ends(Object { center: Some(p.text()), width_mm: Some(round(width)), ..self.satin(set, width) }, p, set);
                     paths.iter().map(one).collect()
                 },
                 |o| vec![o],
@@ -479,18 +482,22 @@ impl Reader {
             return None;
         }
         let near = |p: Point, q: Point| length(&[p, q]);
-        let ends = |i: usize| (points[i][0], points[i][points[i].len() - 1]);
-        let ((a0, a1), (b0, b1)) = (ends(a), ends(b));
+        let tips = |i: usize| (points[i][0], points[i][points[i].len() - 1]);
+        let ((a0, a1), (b0, b1)) = (tips(a), tips(b));
         let turned = !paths[a].closed && near(a0, b1) + near(a1, b0) < near(a0, b0) + near(a1, b1);
         let second = if turned { paths[b].reversed() } else { paths[b].clone() };
         let other = second.points();
         let wide = (0..=20).map(|i| i as f64 / 20.0).map(|t| length(&[at(la * t, &points[a]), at(lb * t, &other)])).sum::<f64>() / 21.0;
         let rungs = points.iter().enumerate().filter(|(i, p)| *i != a && *i != b && length(p) > 0.01);
-        Some(Object {
-            rungs: rungs.map(|(_, p)| on_rails(p, &points[a], &other).map(round2)).collect(),
-            rails: Some([paths[a].text(), second.text()]),
-            ..self.satin(set, wide)
-        })
+        let rungs: Vec<[Point; 2]> = rungs.map(|(_, p)| on_rails(p, &points[a], &other).map(round2)).collect();
+        let rails = [paths[a].text(), second.text()];
+        let mut o = self.satin(set, wide);
+        let more = crate::write::longer_way(&rails, &rungs).unwrap_or(1.0);
+        if let Some(Size::Fixed(v) | Size::Auto { value: Some(v), .. }) = o.stitch.as_mut().and_then(|s| s.spacing_mm.as_mut()) {
+            *v = (*v / more * 1e4).round() / 1e4;
+        }
+        (o.rungs, o.rails) = (rungs, Some(rails));
+        Some(ends(o, &paths[0], set))
     }
 
     fn run(&self, path: &Path, set: &Set) -> Object {
@@ -565,6 +572,7 @@ fn known(o: &Object, key: &str, value: &str) -> bool {
         ("style", ObjectKind::Satin) => return !value.starts_with('z'),
         ("st", _) => return o.entry.is_some(),
         ("en", _) => return o.exit.is_some(),
+        ("ss", ObjectKind::Satin) => return value == "0",
         ("follow", ObjectKind::Fill) => return matches!(value, "shape" | "circle"),
         (_, ObjectKind::Satin) => "s u ul pc us ui ulen split rails w tack cover step material place2",
         (_, ObjectKind::Fill) => "a s l u fu pc us ui ulen ua stagger",

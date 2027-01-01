@@ -2,7 +2,8 @@ use crate::read::{width, GUIDES, PLACE, SETTINGS, WHOLE};
 use crate::tokens::{setting, Fabric, Set};
 use embroidery_intent::*;
 use plugin_common::column::moved;
-use plugin_common::geometry::{at, length, parse, round, Matrix, Path};
+use plugin_common::geometry::{along, apart, at, distance, length, longer, on_rails, parse, round, touches, Matrix, Path};
+use plugin_common::pairs::paired;
 use plugin_common::svg::escape;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -22,6 +23,8 @@ struct Element<'a> {
     guides: Option<String>,
     /// ZigZag cuts away what is covered.
     cuts: bool,
+    /// The design comes from ZigZag.
+    own: bool,
 }
 
 fn paths(d: &str) -> Result<Vec<Path>, String> {
@@ -63,8 +66,9 @@ pub fn write(doc: &Document) -> Result<(String, Vec<Warning>), String> {
         }
         // Two threads that look the same: ZigZag would sew on without letting anyone change them.
         let hex = |o: &Object| o.thread.as_deref().and_then(|t| colors.get(t));
+        let own = doc.source.format.starts_with("zigzag");
         let change = objects.get(n + 1).is_some_and(|x| x.thread != o.thread && hex(x) == hex(o));
-        let mut e = Element { object: o, change, fabric, kind: "", d: String::new(), set: Set::new(), warnings: vec![], guides: None, cuts };
+        let mut e = Element { object: o, change, fabric, kind: "", d: String::new(), set: Set::new(), warnings: vec![], guides: None, cuts, own };
         let (filled, stroke) = e.build()?;
         for p in paths(&e.d)?.iter().flat_map(Path::points) {
             for i in 0..2 {
@@ -210,12 +214,20 @@ impl Element<'_> {
             let Some(p) = place else { continue };
             let all = paths(&self.d)?;
             let line = all.first().map(Path::points).unwrap_or_default();
-            // Between two rails or along a line with a width there is no edge to go around.
-            if o.rails.is_some() || o.center.is_some() || line.len() < 2 {
+            if line.len() < 2 {
                 self.warn("ends-left-out", Severity::Lost, "where the satin starts and ends");
                 return Ok(());
             }
-            let far = plugin_common::geometry::along(p, &line);
+            // ZigZag measures along the first line. In a satin that is one side, or its center: the stitch nearest to the place counts there.
+            if o.kind == ObjectKind::Satin && o.outline.is_none() {
+                let on = o.rails.as_ref().map(|r| across(r, &o.rungs)).transpose()?.and_then(|all| {
+                    let off = |r: &[Point; 2]| distance(p, r);
+                    all.into_iter().min_by(|r, s| off(r).total_cmp(&off(s))).map(|r| r[0])
+                });
+                self.set.insert(k.into(), format!("{:.6}", along(on.unwrap_or(p), &line) / length(&line)));
+                continue;
+            }
+            let far = along(p, &line);
             let off = length(&[at(far, &line), p]);
             if off > 0.5 {
                 self.warn("ends-moved", Severity::Changed, format!("start or end moved {off:.1} mm to the edge of the shape"));
@@ -260,7 +272,9 @@ impl Element<'_> {
             self.warn("underlay-left-out", Severity::Lost, "a layer of underlay ZigZag doesn't have here");
         }
         let count = |k: UnderlayKind| fitting.iter().filter(|u| u.kind == k).count();
-        if words.iter().any(|w| count(w.0) > 1) || fitting.iter().any(|u| u.repeats.is_some_and(|r| r > 1)) {
+        // Of these there can be as many as it takes: closer together instead.
+        let across = |u: &&&Underlay| matches!(u.kind, UnderlayKind::Zigzag | UnderlayKind::Rows);
+        if words.iter().any(|w| count(w.0) > 1) || fitting.iter().any(|u| u.repeats.is_some_and(|r| r > 1) && !across(&u)) {
             self.warn("underlay-changed", Severity::Changed, "every layer of underlay is sewn once");
         }
         let names: Vec<&str> = words.iter().filter(|w| count(w.0) > 0).map(|w| w.1).collect();
@@ -269,7 +283,8 @@ impl Element<'_> {
             return;
         }
         let names = names.join("+");
-        if names != usual {
+        // What is usual under a satin depends on its width, and ZigZag measures that in its own way.
+        if names != usual || key == "ul" && !self.own {
             self.set.insert(key.into(), names);
         }
         let mut one = |f: fn(&Underlay) -> Option<f64>| {
@@ -280,7 +295,15 @@ impl Element<'_> {
             }
             first
         };
-        let (inset, spacing) = (one(|u| u.inset_mm), one(|u| u.spacing_mm.as_ref().and_then(Size::value)));
+        let inset = one(|u| u.inset_mm);
+        // Lines across per millimeter, in all layers together. In a zigzag ZigZag counts from one side to the other, not from peak to peak,
+        // and it sews it once. Others go there and back.
+        let lines = |u: &&Underlay| {
+            let mm = u.spacing_mm.as_ref().and_then(Size::value).filter(|v| *v > 0.0)?;
+            Some(if u.kind == UnderlayKind::Zigzag { 2.0 * f64::from(u.repeats.unwrap_or(2)) } else { f64::from(u.repeats.unwrap_or(1)) } / mm)
+        };
+        let lines: f64 = fitting.iter().filter(across).filter_map(lines).sum();
+        let spacing = (lines > 0.0).then(|| round(1.0 / lines));
         // The usual lengths differ from layer to layer, so only another one is written.
         let default = |k: UnderlayKind| match k { UnderlayKind::Rows => 3.0, UnderlayKind::Edge if key == "fu" => 2.0, _ => sizes[1] };
         let usual_length = fitting.iter().all(|u| u.length_mm.is_none_or(|l| (l - default(u.kind)).abs() < 5e-4));
@@ -337,13 +360,29 @@ impl Element<'_> {
             let drawn = o.rails.as_ref().ok_or(format!("{}: a satin without sides", o.id))?;
             let new = self.sides(drawn, &mut s);
             let (rails, rungs) = new.as_ref().map_or((drawn, &o.rungs), |n| (&n.0, &n.1));
-            let rungs = rungs.iter().map(|[a, b]| format!("M {},{} L {},{}", round(a[0]), round(a[1]), round(b[0]), round(b[1])));
-            self.d = rails.iter().cloned().chain(rungs).collect::<Vec<_>>().join(" ");
-            self.set.insert("rails".into(), "1+2".into());
             let sides: Vec<Vec<Point>> = rails.iter().filter_map(|r| Some(paths(r).ok()?.first()?.points())).collect();
+            // ZigZag counts a rung only where it crosses both rails, each farther along than the one before. One that ends on a rail is left out.
             let [a, b] = sides.as_slice() else { return Err(format!("{}: a satin without sides", o.id)) };
+            let on_side = |p: Point, side: &[Point]| if touches(p, side) { p } else { at(along(p, side), side) };
+            let rungs = apart(rungs.iter().map(|r| on_rails(r, a, b)).map(|[p, q]| [on_side(p, a), on_side(q, b)]).collect(), &sides);
+            let drawn_across = rungs.iter().map(|r| {
+                let far = longer(r, 0.1);
+                format!("M {},{} L {},{}", round(far[0][0]), round(far[0][1]), round(far[1][0]), round(far[1][1]))
+            });
+            self.d = rails.iter().cloned().chain(drawn_across).collect::<Vec<_>>().join(" ");
+            self.set.insert("rails".into(), "1+2".into());
             let far = |t: f64| length(&[at(length(a) * t, a), at(length(b) * t, b)]);
-            ((false, 0.3), (0..=20).map(|i| far(f64::from(i) / 20.0)).sum::<f64>() / 21.0)
+            let wide = (0..=20).map(|i| far(f64::from(i) / 20.0)).sum::<f64>() / 21.0;
+            let more = longer_way(rails, &rungs)?;
+            // Automatic stays automatic, unless that would be far too much thread.
+            let fixed = matches!(s.spacing_mm, Some(Size::Fixed(_)));
+            if fixed || !self.own && more > 1.3 {
+                s.spacing_mm = Some(Size::Fixed(s.spacing_mm.as_ref().and_then(Size::value).unwrap_or(f.satin_spacing(wide)) * more));
+            }
+            if !fixed && matches!(s.spacing_mm, Some(Size::Fixed(_))) {
+                self.warn("spacing-changed", Severity::Changed, "an automatic spacing became a number: ZigZag would follow the longer side, which is jagged or at a slant, with far too much thread");
+            }
+            ((false, 0.3), wide)
         };
         let open = if self.set.get("style").is_some_and(|s| s.starts_with('z')) { 3.0 } else { 1.0 };
         if s.pattern.as_deref() == Some("parallel") {
@@ -358,6 +397,10 @@ impl Element<'_> {
         if let Some(split) = &s.split_mm {
             self.size("split", "the longest stitch", split.value(), 7.0, [3.0, 100.0]);
         }
+        // Without this it stops every second stitch short where they are crowded, by up to half the width.
+        if s.short_stitch_inset == Some(0.0) {
+            self.put("ss", 0.0);
+        }
         self.pull(&s, Some(wide), f.satin_pull);
         if let Some(Underlays::List(list)) = &o.underlay {
             let words = [(UnderlayKind::Center, "center"), (UnderlayKind::Edge, "contour"), (UnderlayKind::Zigzag, "zigzag")];
@@ -365,4 +408,50 @@ impl Element<'_> {
         }
         Ok(look)
     }
+}
+
+/// How much longer a satin is for ZigZag, which follows the longer side from rung to rung, than at a right angle to the stitches.
+/// Its spacing is that many times the distance the format means.
+pub fn longer_way(rails: &[String; 2], rungs: &[[Point; 2]]) -> Result<f64, String> {
+    let sides = [paths(&rails[0])?, paths(&rails[1])?].concat();
+    let [a, b] = sides.as_slice() else { return Ok(1.0) };
+    let (p, q) = (a.points(), b.points());
+    let full = [length(&p), length(&q)];
+    let closed = a.closed && b.closed;
+    let mut marks: Vec<[f64; 2]> = rungs.iter().map(|r| [along(r[0], &p), along(r[1], &q)]).collect();
+    marks.sort_by(|x, y| x[0].total_cmp(&y[0]));
+    match marks.first().copied() {
+        Some(first) if closed => marks.push([0, 1].map(|k| first[k] + full[k])),
+        _ => {
+            marks.insert(0, [0.0; 2]);
+            marks.push(full);
+        }
+    }
+    let theirs: f64 = marks.windows(2).map(|w| (w[1][0] - w[0][0]).max(if closed { (w[1][1] - w[0][1]).rem_euclid(full[1] + 1e-6) } else { w[1][1] - w[0][1] })).sum();
+    let ours: f64 = across(rails, rungs)?.windows(2).map(|w| {
+        let (r, s) = (w[0], w[1]);
+        let over = [0, 1].map(|k| r[1][k] + s[1][k] - r[0][k] - s[0][k]);
+        let wide = over[0].hypot(over[1]);
+        let step = |e: usize| {
+            let d = [0, 1].map(|k| s[e][k] - r[e][k]);
+            if wide < 1e-3 { d[0].hypot(d[1]) } else { ((d[0] * over[1] - d[1] * over[0]) / wide).abs() }
+        };
+        step(0).max(step(1))
+    }).sum();
+    Ok(if ours > 0.05 { (theirs / ours).clamp(0.5, 6.0) } else { 1.0 })
+}
+
+/// Many lines from one side of a satin to the other, the way its stitches run.
+fn across(rails: &[String; 2], rungs: &[[Point; 2]]) -> Result<Vec<[Point; 2]>, String> {
+    let sides = [paths(&rails[0])?, paths(&rails[1])?].concat();
+    let [a, b] = sides.as_slice() else { return Ok(vec![]) };
+    let (a, b) = paired(a, b, rungs, a.closed && b.closed);
+    let mut out = vec![];
+    for (p, q) in a.pieces().iter().zip(b.pieces()) {
+        let (p, q) = (p.points(), q.points());
+        let (l, m) = (length(&p), length(&q));
+        let n = (l.max(m) / 0.1).ceil().clamp(1.0, 5000.0);
+        out.extend((usize::from(!out.is_empty())..=n as usize).map(|i| [at(l * i as f64 / n, &p), at(m * i as f64 / n, &q)]));
+    }
+    Ok(out)
 }

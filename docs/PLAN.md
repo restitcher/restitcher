@@ -73,6 +73,9 @@ running stitch. If a font has satins and also lines, the lines become narrow sat
 - **Satins drawn as one outline:** other programs want two sides. They are worked out for rings and plain bands; a shape with branches, such
   as an H, becomes a fill, with a warning. Lines that divide a satin into parts are only kept for ZigZag itself.
 - **Pull compensation** is one number per object in ZigZag. If the sides differ or the satin gets narrower, the sides are moved instead.
+- **Spacing in a satin:** ZigZag measures it along the longer side, from rung to rung. We convert it both ways, so the number in ZigZag can
+  differ from the one in the other program, for the same amount of thread. In one column that is straight in one place and slanted in
+  another, one number can't be right everywhere: some parts come out a little denser, others a little more open.
 - **Special stitches** (such as cross stitch, sketch and gradient) become plain fills or lines elsewhere, with a warning.
 
 ### Known gaps in step 2

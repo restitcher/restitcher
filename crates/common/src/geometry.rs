@@ -176,7 +176,7 @@ pub fn length(p: &[Point]) -> f64 {
 }
 
 /// Distance from a point to a line of points.
-fn distance(a: Point, line: &[Point]) -> f64 {
+pub fn distance(a: Point, line: &[Point]) -> f64 {
     let to = |w: &[Point]| {
         let d = [w[1][0] - w[0][0], w[1][1] - w[0][1]];
         let v = [a[0] - w[0][0], a[1] - w[0][1]];

@@ -246,3 +246,74 @@ fn a_moved_design_stays_where_it_was_on_the_hoop() {
     assert!(std::fs::read_to_string(&out).unwrap().contains("data-zigzag-hoop-origin=\"-50 200\""));
     assert_eq!(plugin().read(&out).unwrap().hoop_center, doc.hoop_center);
 }
+
+/// Writes a satin with these sides and returns the words in its `id`, its path, and what was said about it.
+fn satin(rails: [&str; 2], rungs: &[[Point; 2]], more: serde_json::Value) -> (String, String, Vec<String>) {
+    let mut o = serde_json::json!({"id": "x", "type": "satin", "rails": rails, "rungs": rungs, "stitch": {"spacing_mm": 0.4}});
+    o.as_object_mut().unwrap().extend(more.as_object().unwrap().clone());
+    let mut doc: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(intent()).unwrap()).unwrap();
+    o["thread"] = doc["objects"][0]["thread"].clone();
+    doc["objects"] = serde_json::json!([o]);
+    let d = tempfile::tempdir().unwrap();
+    let file = d.path().join("a.zigzag.svg");
+    let said = plugin().write(&parse(&doc.to_string()).unwrap(), &file).unwrap();
+    let text = std::fs::read_to_string(file).unwrap();
+    let after = |k: &str| text.split(k).nth(1).unwrap().split('"').next().unwrap().to_string();
+    (after(" id=\"") + "_", after(" d=\""), said.into_iter().map(|w| w.code).collect())
+}
+fn word(words: &str, key: &str) -> Option<f64> {
+    words.split('_').find_map(|w| w.strip_prefix(key)?.strip_prefix('=')?.parse().ok())
+}
+
+/// ZigZag leaves out a rung that ends on a side.
+#[test]
+fn rungs_go_past_the_sides() {
+    let (_, d, _) = satin(["M 0,0 L 20,0", "M 0,4 L 20,4"], &[[[5.0, 0.0], [8.0, 4.0]], [[15.0, 0.0], [12.0, 4.0]]], serde_json::json!({}));
+    assert!(d.ends_with("M 4.94,-0.08 L 8.06,4.08 M 15.06,-0.08 L 11.94,4.08"), "{d}");
+}
+
+/// It measures the spacing along the longer side. We count at a right angle to the stitches.
+#[test]
+fn the_spacing_is_measured_the_way_zigzag_does() {
+    let spacing = |rails: [&str; 2]| {
+        let (words, d, said) = satin(rails, &[], serde_json::json!({}));
+        assert_eq!(said, Vec::<String>::new());
+        let back = read(&format!("<path id=\"x{}\" fill=\"none\" stroke=\"red\" d=\"{d}\"/>", words.trim_start_matches('x').trim_end_matches('_'))).objects.unwrap();
+        assert!((self::spacing(&back[0]).unwrap() - 0.4).abs() < 1e-3, "{:?}", back[0].stitch);
+        word(&words, "s").unwrap()
+    };
+    assert_eq!(spacing(["M 0,0 L 20,0", "M 0,4 L 20,4"]), 0.4);
+    // All stitches at 45 degrees.
+    let slanted = spacing(["M 0,0 L 20,0", "M 4,4 L 24,4"]);
+    assert!((0.55..0.58).contains(&slanted), "{slanted}");
+    let teeth: Vec<String> = (0..=80).map(|i| format!("{},{}", f64::from(i) * 0.25, i % 2)).collect();
+    let jagged = spacing([&format!("M {}", teeth.join(" L ")), "M 0,5 L 20,5"]);
+    assert!((1.2..1.8).contains(&jagged), "{jagged}"); // 82 mm of teeth on 20 mm
+    // Nothing chosen: then only if it matters.
+    let auto = serde_json::json!({"stitch": {}});
+    let (words, _, said) = satin(["M 0,0 L 20,0", "M 4,4 L 24,4"], &[], serde_json::json!({"stitch": {"spacing_mm": {"auto": true}}}));
+    assert!(word(&words, "s").is_some());
+    assert_eq!(said, ["spacing-changed"]);
+    let (words, _, said) = satin(["M 0,0 L 20,0", "M 0,4 L 20,4"], &[], auto);
+    assert_eq!((word(&words, "s"), said.len()), (None, 0));
+}
+
+/// There the zigzag under a satin is sewn once, and the distance is from one side to the other.
+#[test]
+fn as_much_underlay_as_before() {
+    let under = |list: serde_json::Value| satin(["M 0,0 L 20,0", "M 0,6 L 20,6"], &[], serde_json::json!({"underlay": list}));
+    let (words, _, said) = under(serde_json::json!([{"type": "zigzag", "spacing_mm": 5.0, "repeats": 2}]));
+    assert_eq!((word(&words, "us"), words.contains("_ul=zigzag_"), said.len()), (Some(1.25), true, 0), "{words} {said:?}");
+    // What is usual under a satin this wide. But ZigZag measures the width in another way.
+    assert!(under(serde_json::json!([{"type": "edge"}, {"type": "zigzag"}])).0.contains("_ul=contour+zigzag_"));
+    let o = read("<path id=\"x_satin_rails=1+2_ul=zigzag_us=1.25_ss=0_st=0.25\" fill=\"none\" stroke=\"red\" d=\"M0 0H20M0 6H20\"/>").objects.unwrap();
+    let u = &list(&o[0])[0];
+    assert_eq!((u.spacing_mm.as_ref().and_then(Size::value), u.repeats), (Some(2.5), Some(1)));
+    assert_eq!((o[0].stitch.as_ref().unwrap().short_stitch_inset, o[0].entry), (Some(0.0), Some([5.0, 0.0])));
+}
+
+#[test]
+fn a_satin_starts_and_ends_where_it_should() {
+    let (words, _, said) = satin(["M 0,0 L 20,0", "M 0,4 L 20,4"], &[], serde_json::json!({"entry": [5.0, 4.0], "exit": [15.0, 2.0], "stitch": {"spacing_mm": 0.4, "short_stitch_inset": 0.0}}));
+    assert_eq!((word(&words, "st"), word(&words, "en"), word(&words, "ss"), said.len()), (Some(0.25), Some(0.75), Some(0.0), 0), "{words} {said:?}");
+}
