@@ -292,7 +292,9 @@ fn older_versions_and_other_peoples_plugins_are_left_alone() {
     assert!(w.offer().is_some());
     let elsewhere = w.home.path().join(format!("work/restitcher-plugin-abc{EXE}"));
     write(&elsewhere, &plugin("abc", "0.1.0", 1));
-    let theirs = [Plugin::load(&elsewhere).unwrap()];
+    // Another test that starts a program right now can hold the new file open for a moment ("Text file busy").
+    let load = || (0..20).find_map(|_| Plugin::load(&elsewhere).map_err(|_| std::thread::sleep(std::time::Duration::from_millis(50))).ok());
+    let theirs = [load().expect("it starts")];
     assert!(w.look().unwrap().offer("0.4.0", &theirs, &w.place).is_none(), "not in a folder of ours");
     let mut release = w.app.clone();
     release["version"] = "0.5.0".into();
