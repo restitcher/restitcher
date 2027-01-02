@@ -196,6 +196,38 @@ pub fn paired(a: &Path, b: &Path, rungs: &[[Point; 2]], closed: bool) -> (Path, 
     if chosen { (one, two) } else { fewer(&one, &two) }
 }
 
+/// For every piece between two pairs of points: how long its longer side is, how far it goes at a right angle to the stitches, and how wide it is.
+/// Programs that count stitches along the longer side sew that much more where a satin is slanted or has teeth.
+pub fn steps(a: &Path, b: &Path) -> Vec<[f64; 3]> {
+    let piece = |(p, q): (&Path, Path)| {
+        let (p, q) = (p.points(), q.points());
+        let (l, m) = (length(&p), length(&q));
+        let n = (l.max(m) / 0.1).ceil().clamp(1.0, 5000.0);
+        let all: Lines = (0..=n as usize).map(|i| i as f64 / n).map(|t| [at(l * t, &p), at(m * t, &q)]).collect();
+        let straight = all.windows(2).map(|w| {
+            let (r, s) = (w[0], w[1]);
+            let over = [0, 1].map(|k| r[1][k] + s[1][k] - r[0][k] - s[0][k]);
+            let wide = over[0].hypot(over[1]);
+            let step = |e: usize| {
+                let d = [0, 1].map(|k| s[e][k] - r[e][k]);
+                if wide < 1e-3 { d[0].hypot(d[1]) } else { ((d[0] * over[1] - d[1] * over[0]) / wide).abs() }
+            };
+            step(0).max(step(1))
+        });
+        let wide = all.iter().map(|r| length(r)).sum::<f64>() / all.len() as f64;
+        [l.max(m), straight.sum(), wide]
+    };
+    a.pieces().iter().zip(b.pieces()).map(piece).collect()
+}
+
+/// How many times longer the longer side is than the way at a right angle, for a whole satin. Where it is wide counts more: there is more thread.
+/// A piece that is next to nothing beside a stitch doesn't count, or its bundle of stitches would be spread over the whole satin.
+pub fn slanted(steps: &[[f64; 3]]) -> f64 {
+    let real = || steps.iter().filter(|s| s[0] < 1.0 || s[1] * s[2] > 0.15 * s[0]);
+    let [long, straight] = [0, 1].map(|k| real().map(|s| s[k] * s[2]).sum::<f64>());
+    if straight > 0.05 { (long / straight).clamp(0.5, 6.0) } else { 1.0 }
+}
+
 /// Without the points that change nothing. Sides that come from stitches have one every 0.3 mm, and the program sews crooked between those.
 fn fewer(a: &Path, b: &Path) -> (Path, Path) {
     let sides = [a, b].map(|p| std::iter::once(p.start).chain(p.segs.iter().map(Seg::end)).collect::<Vec<_>>());

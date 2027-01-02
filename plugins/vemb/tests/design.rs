@@ -132,7 +132,7 @@ fn both_sides_get_the_same_points() {
     assert_eq!(points[0][at], [-3.5, 6.0]);
 }
 
-/// It measures the spacing along every tooth of a jagged side.
+/// It measures the spacing along every tooth of a jagged side. That is so in its own files too; reading them takes it off again.
 #[test]
 fn a_jagged_side_gets_a_wider_spacing() {
     let teeth: Vec<String> = (0..=80).map(|i| format!("{},{}", if i % 2 == 0 { 5.0 } else { 6.0 }, f64::from(i) * 0.25)).collect();
@@ -147,7 +147,62 @@ fn a_jagged_side_gets_a_wider_spacing() {
     let (wide, said) = doc(&jagged, "test");
     assert!((1.4..1.7).contains(&wide) && said == "spacing-changed", "{wide} {said}"); // 82 mm of teeth on 20 mm
     assert_eq!(doc("M 5,0 L 5,20", "test"), (0.4, String::new()));
-    assert_eq!(doc(&jagged, "vemb").0, 0.4);
+    assert_eq!(doc(&jagged, "vemb"), (wide, String::new()));
+}
+
+/// A slanted satin is counted along its sides there, and at a right angle to the stitches in the format.
+#[test]
+fn a_slanted_satin_keeps_its_thread() {
+    let slanted = read(&[column(&[[0.0, 0.0], [0.0, 20.0]], &[[5.0, 5.0], [5.0, 25.0]], json!({"fillType": "satin", "satinSpacingMode": "fixed", "satinSpacing": 0.4}))]);
+    let spacing = slanted.objects.as_ref().unwrap()[0].stitch.as_ref().unwrap().spacing_mm.as_ref().and_then(Size::value).unwrap();
+    assert!((spacing - 0.4 / 2f64.sqrt()).abs() < 0.002, "{spacing}"); // 45 degrees
+    let again = write(&slanted).0["log"][0]["payload"]["fillParams"]["satinSpacing"].as_f64().unwrap();
+    assert!((again - 0.4).abs() < 0.001, "{again}");
+}
+
+fn from_elsewhere(objects: Value) -> (Vec<Value>, Vec<String>, Vec<String>) {
+    let doc = json!({"format": "embroidery-intent", "version": "1.0.0", "kind": "design", "source": {"format": "test"}, "warnings": [],
+        "palette": [{"id": "a", "hex": "#c0b085"}], "objects": objects});
+    let (root, warnings) = write(&parse(&doc.to_string()).unwrap());
+    let all = root["log"].as_array().unwrap();
+    let of = |kind: &'static str| all.iter().filter(move |e| e["type"] == kind).map(|e| e["payload"].clone());
+    let cuts = of("connection.set_override").filter(|c| c["type"] == "trim").map(|c| c["key"].as_str().unwrap().to_string()).collect();
+    (of("vector.add").collect(), cuts, codes(&warnings).iter().map(ToString::to_string).collect())
+}
+
+/// The last piece of this satin is a line next to its last stitch, where it would sew 12 stitches on one spot.
+#[test]
+fn nothing_is_sewn_beside_the_last_stitch() {
+    let (objects, ..) = from_elsewhere(json!([{"id": "s", "type": "satin", "thread": "a", "rails": ["M 0,0 L 0,20 L 4.9,20", "M 5,0 L 5,20 L 5,20.1"],
+        "rungs": [[[0, 20], [5, 20]]], "stitch": {"spacing_mm": 0.4}}]));
+    let points = objects[0]["shape"]["contours"][0]["points"].as_array().unwrap();
+    assert_eq!(points.len(), 2);
+    assert!((objects[0]["fillParams"]["satinSpacing"].as_f64().unwrap() - 0.4).abs() < 0.001);
+}
+
+/// Rows underneath that fall into parts are walked between, there and back. Up to the edge they stay in one piece.
+#[test]
+fn underlay_of_a_narrow_shape_goes_to_the_edge() {
+    let inset = |outline: &str| {
+        let (objects, ..) = from_elsewhere(json!([{"id": "f", "type": "fill", "thread": "a", "areas": [{"outline": outline}], "stitch": {"spacing_mm": 0.25},
+            "underlay": [{"type": "rows", "inset_mm": 0.6, "spacing_mm": 2.5}]}]));
+        objects[0]["fillParams"]["fillUnderlayInset"].as_f64().unwrap()
+    };
+    assert_eq!(inset("M 0,0 L 10,0 L 10,10 L 0,10 Z"), 0.6);
+    assert_eq!(inset("M 0,0 L 10,0 L 10,4.5 L 20,4.5 L 20,0 L 30,0 L 30,10 L 20,10 L 20,5.5 L 10,5.5 L 10,10 L 0,10 Z"), 0.0); // a neck of 1 mm
+}
+
+/// Separate parts of a fill are cut apart, and so is a thread that would show, whatever the other program did there.
+#[test]
+fn parts_and_ends_that_moved_are_cut() {
+    let (objects, cuts, said) = from_elsewhere(json!([{"id": "f", "type": "fill", "thread": "a", "stitch": {"spacing_mm": 0.25},
+        "areas": [{"outline": "M 0,0 L 5,0 L 5,5 L 0,5 Z"}, {"outline": "M 15,0 L 20,0 L 20,5 L 15,5 Z"}]}]));
+    assert_eq!((objects.len(), cuts.len()), (2, 1));
+    assert!(said.contains(&"parts-separated".to_string()));
+    let satin = |id: &str, x: f64| json!({"id": id, "type": "satin", "thread": "a", "after": "jump", "stitch": {"spacing_mm": 0.4},
+        "rails": [format!("M {x},0 L {x},20"), format!("M {},0 L {},20", x + 3.0, x + 3.0)]});
+    assert_eq!(from_elsewhere(json!([satin("a", 0.0), satin("b", 8.0)])).1, ["a|b"]); // from the bottom back to the top
+    assert!(from_elsewhere(json!([satin("a", 0.0), satin("b", 3.0)])).1.is_empty(), "the second one hides it");
 }
 
 /// The satin percentage is a part of 1 in the file, the one for fills a real percentage.

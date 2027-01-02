@@ -1,5 +1,5 @@
 use plugin_common::column::column;
-use plugin_common::overlap::{area, gap, ground, pieces, Shapes};
+use plugin_common::overlap::{gap, ground};
 use plugin_common::pairs::needed;
 use plugin_common::geometry::{at, frame, apart, length, longer, parse, round2, round, settled, touches, Matrix};
 use crate::pinch::inset;
@@ -42,33 +42,9 @@ pub struct Drawing {
     thinnest: Option<f64>,
 }
 
-/// Ink/Stitch never cuts within an object, and starts a fill where it likes. So where cutting is automatic, separate parts of a fill become
-/// objects of their own, each time the nearest one next.
+/// Ink/Stitch never cuts within an object. So where cutting is automatic, separate parts of a fill become objects of their own.
 fn islands(o: &Object) -> Vec<Object> {
-    if o.after != Some(After::Auto) {
-        return vec![o.clone()];
-    }
-    let areas: Vec<Area> = o.areas.iter().flat_map(|a| pieces(a).unwrap_or_else(|| vec![a.clone()])).collect();
-    if areas.len() < 2 {
-        return vec![o.clone()];
-    }
-    let mut left: Vec<(Shapes, &Area)> = areas.iter().map(|a| (area(a), a)).collect();
-    let mut order = vec![left.remove(0)];
-    while !left.is_empty() {
-        let far = |k: &usize| gap(&order[order.len() - 1].0, &left[*k].0);
-        let next = (0..left.len()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0);
-        order.push(left.remove(next));
-    }
-    let n = order.len();
-    let one = |(i, (_, a)): (usize, (Shapes, &Area))| Object {
-        id: if i == 0 { o.id.clone() } else { format!("{}-part{}", o.id, i + 1) },
-        areas: vec![a.clone()],
-        entry: o.entry.filter(|_| i == 0),
-        exit: o.exit.filter(|_| i + 1 == n),
-        after: Some(if i + 1 == n { After::Auto } else { After::Trim }),
-        ..o.clone()
-    };
-    order.into_iter().enumerate().map(one).collect()
+    if o.after == Some(After::Auto) { plugin_common::overlap::islands(o) } else { vec![o.clone()] }
 }
 
 pub fn draw(objects: &[Object], palette: &[Thread]) -> Result<Drawing, String> {

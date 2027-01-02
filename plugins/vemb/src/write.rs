@@ -1,8 +1,8 @@
-use crate::parts::{contour, usual, way, xy, JUMP, NEWER};
+use crate::parts::{contour, usual, way, xy, NEWER};
 use embroidery_intent::*;
 use plugin_common::column::moved;
-use plugin_common::overlap::{gap, ground};
-use plugin_common::pairs::paired;
+use plugin_common::overlap::{falls_apart, gap, ground, islands};
+use plugin_common::pairs::{paired, slanted, steps};
 use plugin_common::place::hoop;
 use plugin_common::geometry::{self, at, length, parse, round, Matrix, Path};
 use serde_json::{json, Map, Value};
@@ -49,10 +49,22 @@ pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
     // The middle of the hoop is at 0,0 here. Others count from a corner of the page, and then the design would be beside the hoop.
     let mut moved = doc.clone();
     moved.shift(hoop(doc)?.map(|v| -v))?;
+    let own = doc.source.format.starts_with("vemb");
+    let mut apart = vec![];
+    if !own {
+        // It doesn't cut within an object.
+        for o in moved.objects.iter_mut() {
+            let parts: Vec<Object> = std::mem::take(o).iter().flat_map(|o| if o.kind == ObjectKind::Fill { islands(o) } else { vec![o.clone()] }).collect();
+            for p in parts.iter().filter(|p| p.id.contains("-part2")) {
+                apart.push(Warning::new("parts-separated", Severity::Changed, Some(&p.id), "separate parts of a fill are objects of their own now, so the thread between them can be cut"));
+            }
+            *o = parts;
+        }
+    }
     let doc = &moved;
     let objects: Vec<&Object> = doc.objects.iter().flatten().collect();
     let none = Object::default();
-    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: vec![], object: &none, next: vec![], follows: false, kept: doc.ext.get("vemb"), own: doc.source.format.starts_with("vemb") };
+    let mut w = Writer { ids: Ids::default(), log: vec![], warnings: apart, object: &none, next: vec![], follows: false, kept: doc.ext.get("vemb"), own };
     // The program knows threads by their color only: two that look the same would become one.
     let mut colors: HashMap<&str, String> = HashMap::new();
     let mut used = HashSet::new();
@@ -154,6 +166,8 @@ pub fn write(doc: &Document) -> Result<(Value, Vec<Warning>), String> {
     }
     for (i, pair) in objects.windows(2).enumerate().filter(|(i, p)| p[0].thread == p[1].thread && placed[*i] != placed[i + 1]) {
         let kind = match pair[0].after {
+            // The ends aren't where the other program had them.
+            Some(After::Sew | After::Jump) if !w.own && loose(pair[0], pair[1]) => "trim",
             Some(After::Sew) => "connected",
             Some(After::Jump) => "jump",
             Some(After::Trim | After::Stop) => "trim",
@@ -197,34 +211,41 @@ pub fn part(o: &Object, own: bool, warnings: &mut Vec<Warning>) -> Result<Value,
     Ok(new)
 }
 
-/// How much longer the longer side is than it would be without teeth.
-fn jagged(a: &[Point], b: &[Point]) -> f64 {
-    // The same line as the average of 3 mm around every place on it. Twice, or a little of the teeth is left.
-    let average = |all: &[Point]| {
-        let middle = |i: usize| {
-            let near = 10.min(i).min(all.len() - 1 - i);
-            let part = &all[i - near..=i + near];
-            [0, 1].map(|k| part.iter().map(|p| p[k]).sum::<f64>() / part.len() as f64)
-        };
-        (0..all.len()).map(middle).collect::<Vec<Point>>()
+/// An automatic spacing stays as it is until the satin is this many times longer for Bold Bobbin.
+const AUTO: f64 = 1.3;
+
+/// Without a last piece that is next to nothing beside its last stitch: Bold Bobbin sews a whole bundle there.
+fn without_slivers(one: Path, two: Path) -> (Path, Path) {
+    // How thick each piece is: its area along its longer side.
+    let thin = |(p, q): (&Path, Path)| {
+        let ring: Vec<Point> = p.points().into_iter().chain(q.points().into_iter().rev()).collect();
+        let twice: f64 = ring.iter().zip(ring.iter().cycle().skip(1)).map(|(a, b)| a[0] * b[1] - b[0] * a[1]).sum();
+        let long = length(&p.points()).max(length(&q.points()));
+        long > 1.0 && twice.abs() / 2.0 < 0.15 * long
     };
-    let smooth = |line: &[Point]| {
-        const STEP: f64 = 0.15;
-        let all: Vec<Point> = (0..=(length(line) / STEP) as usize).map(|i| at(i as f64 * STEP, line)).collect();
-        length(&average(&average(&all)))
-    };
-    length(a).max(length(b)) / smooth(a).max(smooth(b)).max(0.1)
+    let steps: Vec<bool> = one.pieces().iter().zip(two.pieces()).map(thin).collect();
+    let (from, off) = (steps.iter().take_while(|t| **t).count(), steps.iter().rev().take_while(|t| **t).count());
+    if from + off == 0 || from + off >= steps.len() {
+        return (one, two);
+    }
+    let cut = |p: Path| Path { start: p.nodes()[from], segs: p.segs[from..p.segs.len() - off].to_vec(), closed: false };
+    (cut(one), cut(two))
 }
 
 /// Would the program leave a thread that shows between these two?
 fn loose(a: &Object, b: &Object) -> bool {
     let (one, two) = (ground(a), ground(b));
-    let Some([p, q]) = way(a, b) else { return gap(&one, &two) > 2.0 };
+    let Some([mut p, q]) = way(a, b) else { return gap(&one, &two) > 2.0 };
+    if let (None, Some(sides)) = (a.exit, &a.rails) {
+        // It ends on the side that is nearer to the next one.
+        let ends = sides.iter().filter_map(|d| paths(d).ok()?.first()?.nodes().last().copied());
+        p = ends.min_by(|x, y| length(&[*x, q]).total_cmp(&length(&[*y, q]))).unwrap_or(p);
+    }
     let far = length(&[p, q]);
     // Only what is sewn afterwards hides it.
     let inside = |x: Point| two.iter().any(|s| s.iter().filter(|ring| geometry::inside(ring, x)).count() % 2 == 1);
     let bare = (1..20).map(|i| f64::from(i) / 20.0).filter(|t| !inside([0, 1].map(|i| p[i] + (q[i] - p[i]) * t))).count();
-    far > 2.0 && far <= JUMP + 1.0 && far * bare as f64 / 19.0 > 1.0
+    far > 2.0 && far * bare as f64 / 19.0 > 1.0
 }
 
 /// The nearest color that isn't taken: nobody sees the difference.
@@ -278,6 +299,10 @@ impl Writer<'_> {
             k => return Err(format!("{}: {k:?} can't be written", o.id)),
         };
         let (mut entry, mut exit) = (o.entry, o.exit);
+        if !self.own && o.kind == ObjectKind::Fill {
+            // It jumps to where it is told to end, over what is sewn already. After a cut the place doesn't matter.
+            (entry, exit) = (entry.filter(|_| self.follows), exit.filter(|_| !self.next.is_empty()));
+        }
         // The program chooses the ends of a satin itself, whichever way its sides run, and then it is a jump to the next object.
         if let (Some([a, b]), false) = (&o.rails, self.own || o.closed == Some(true)) {
             let end = |d: &str, last: bool| paths(d).ok()?.first().map(Path::nodes).and_then(|n| if last { n.last() } else { n.first() }.copied());
@@ -374,6 +399,9 @@ impl Writer<'_> {
             Some(Underlays::List(list)) => self.under_fill(list, set, curved),
             Some(Underlays::Auto(_)) if !curved => {
                 set.extend([("fillUnderlay".into(), true.into()), ("fillUnderlayStyle".into(), "single".into()), ("fillUnderlayEdgeRun".into(), true.into())]);
+                if !self.own && falls_apart(&o.areas, 0.6) {
+                    set.insert("fillUnderlayInset".into(), 0.into());
+                }
                 self.warn("underlay-changed", Severity::Changed, "automatic underlay became a run along the edge and one layer of rows");
             }
             _ => {}
@@ -417,6 +445,11 @@ impl Writer<'_> {
             self.size(set, "fillUnderlayMaxStitchLength", "underlay stitch length", u.length_mm, 0.5);
             self.size(set, "fillUnderlayInset", "underlay inset", u.inset_mm, 0.0);
         }
+        // In a narrow shape the rows underneath would be in many parts, and it walks from one to the next, there and back, with far more thread.
+        if !self.own && (!rows.is_empty() || !edge.is_empty()) && falls_apart(&self.object.areas, rows.first().and_then(|u| u.inset_mm).unwrap_or(0.6)) {
+            set.insert("fillUnderlayInset".into(), 0.into());
+            self.warn("underlay-changed", Severity::Changed, "the underlay goes up to the edge, because the shape is narrow in places");
+        }
         self.size(set, "fillUnderlayEdgeRunStitchLength", "underlay stitch length", edge.first().and_then(|u| u.length_mm), 0.5);
     }
 
@@ -429,6 +462,19 @@ impl Writer<'_> {
             set.insert("runPasses".into(), n.into());
         }
         paths(self.object.path.as_deref().unwrap_or_default())
+    }
+
+    /// Bold Bobbin counts along the longer side from point to point, the format at a right angle to the stitches.
+    fn spread(&mut self, s: &mut Stitch, more: f64) {
+        match &mut s.spacing_mm {
+            Some(Size::Fixed(v)) => *v *= more,
+            _ if self.own || more <= AUTO => return,
+            Some(Size::Auto { scale, .. }) => *scale = Some(scale.unwrap_or(1.0) * more),
+            none => *none = Some(Size::Auto { auto: true, value: None, scale: Some(more) }),
+        }
+        if !self.own && more > AUTO {
+            self.warn("spacing-changed", Severity::Changed, "the satin is slanted or jagged, and Bold Bobbin measures along its longer side; the spacing is wider, for the same amount of thread");
+        }
     }
 
     #[allow(clippy::type_complexity)]
@@ -460,21 +506,14 @@ impl Writer<'_> {
             if sides.len() != 2 || a.len() < 2 || b.len() < 2 {
                 return Err(format!("{}: a satin without sides", o.id));
             }
-            let teeth = jagged(&a, &b);
-            if teeth > 1.3 && !self.own {
-                s.spacing_mm = Some(match s.spacing_mm.take() {
-                    Some(Size::Fixed(v)) => Size::Fixed(v * teeth),
-                    Some(Size::Auto { auto, value, scale }) => Size::Auto { auto, value, scale: Some(scale.unwrap_or(1.0) * teeth) },
-                    None => Size::Auto { auto: true, value: None, scale: Some(teeth) },
-                });
-                self.warn("spacing-changed", Severity::Changed, "one side is jagged, and Bold Bobbin measures along every tooth; the spacing is wider, for the same amount of thread");
-            }
             let across = |t: f64| [at(length(&a) * t, &a), at(length(&b) * t, &b)];
             let closed = o.closed == Some(true) || sides.iter().all(|p| p.closed);
             if closed && rungs.is_empty() {
                 rungs.push(across(0.0));
             }
             let (one, two) = paired(&Path { closed, ..sides[0].clone() }, &Path { closed, ..sides[1].clone() }, &rungs, closed);
+            let (one, two) = if closed || self.own { (one, two) } else { without_slivers(one, two) };
+            self.spread(&mut s, slanted(&steps(&one, &two)));
             let mut rungs: Vec<[Point; 2]> = one.nodes().into_iter().zip(two.nodes()).map(|(p, q)| [p, q]).collect();
             if closed {
                 rungs.pop();

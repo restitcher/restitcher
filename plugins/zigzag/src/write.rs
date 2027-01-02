@@ -3,7 +3,7 @@ use crate::tokens::{setting, Fabric, Set};
 use embroidery_intent::*;
 use plugin_common::column::moved;
 use plugin_common::geometry::{along, apart, at, distance, length, longer, on_rails, parse, round, touches, Matrix, Path};
-use plugin_common::pairs::paired;
+use plugin_common::pairs::{paired, steps};
 use plugin_common::svg::escape;
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write;
@@ -536,16 +536,8 @@ pub fn longer_way(rails: &[String; 2], rungs: &[[Point; 2]]) -> Result<f64, Stri
         }
     }
     let theirs: f64 = marks.windows(2).map(|w| (w[1][0] - w[0][0]).max(if closed { (w[1][1] - w[0][1]).rem_euclid(full[1] + 1e-6) } else { w[1][1] - w[0][1] })).sum();
-    let ours: f64 = across(rails, rungs)?.windows(2).map(|w| {
-        let (r, s) = (w[0], w[1]);
-        let over = [0, 1].map(|k| r[1][k] + s[1][k] - r[0][k] - s[0][k]);
-        let wide = over[0].hypot(over[1]);
-        let step = |e: usize| {
-            let d = [0, 1].map(|k| s[e][k] - r[e][k]);
-            if wide < 1e-3 { d[0].hypot(d[1]) } else { ((d[0] * over[1] - d[1] * over[0]) / wide).abs() }
-        };
-        step(0).max(step(1))
-    }).sum();
+    let (one, two) = paired(a, b, rungs, closed);
+    let ours: f64 = steps(&one, &two).iter().map(|s| s[1]).sum();
     Ok(if ours > 0.05 { (theirs / ours).clamp(0.5, 6.0) } else { 1.0 })
 }
 

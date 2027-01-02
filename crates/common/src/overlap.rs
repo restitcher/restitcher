@@ -152,6 +152,36 @@ pub fn pieces(a: &Area) -> Option<Vec<Area>> {
     (parts.len() > 1).then(|| parts.iter().flat_map(|p| p.outline(&style(NECK))).map(|s| drawn(&s)).collect())
 }
 
+/// Separate parts of a fill as objects of their own, each time the nearest one next, so that the thread between them can be cut.
+pub fn islands(o: &Object) -> Vec<Object> {
+    let areas: Vec<Area> = o.areas.iter().flat_map(|a| pieces(a).unwrap_or_else(|| vec![a.clone()])).collect();
+    if areas.len() < 2 {
+        return vec![o.clone()];
+    }
+    let mut left: Vec<(Shapes, &Area)> = areas.iter().map(|a| (area(a), a)).collect();
+    let mut order = vec![left.remove(0)];
+    while !left.is_empty() {
+        let far = |k: &usize| gap(&order[order.len() - 1].0, &left[*k].0);
+        let next = (0..left.len()).min_by(|a, b| far(a).total_cmp(&far(b))).unwrap_or(0);
+        order.push(left.remove(next));
+    }
+    let n = order.len();
+    let one = |(i, (_, a)): (usize, (Shapes, &Area))| Object {
+        id: if i == 0 { o.id.clone() } else { format!("{}-part{}", o.id, i + 1) },
+        areas: vec![a.clone()],
+        entry: o.entry.filter(|_| i == 0),
+        exit: o.exit.filter(|_| i + 1 == n),
+        after: if i + 1 == n { o.after } else { Some(embroidery_intent::After::Trim) },
+        ..o.clone()
+    };
+    order.into_iter().enumerate().map(one).collect()
+}
+
+/// Would a smaller copy of the shape, this far from its edge, fall into more parts?
+pub fn falls_apart(areas: &[Area], by: f64) -> bool {
+    areas.iter().any(|a| grown(&area(a), -by).iter().filter(|s| size(s) > 0.05).count() > 1)
+}
+
 /// A ring without the points that lie on the line between their neighbors, give or take a hundredth of a millimetre.
 fn thin(ring: &[Point]) -> Vec<Point> {
     fn go(p: &[Point], out: &mut Vec<Point>) {

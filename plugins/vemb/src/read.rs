@@ -3,7 +3,7 @@ use crate::replay::Design;
 use embroidery_intent::*;
 use plugin_common::geometry::{areas, at, length, parse, round, round2, Matrix, Path, Seg};
 use plugin_common::overlap::{gap, ground};
-use plugin_common::pairs::lines;
+use plugin_common::pairs::{lines, slanted, steps};
 use serde_json::{Map, Value};
 use std::collections::{HashMap, HashSet};
 
@@ -347,6 +347,11 @@ impl Reader {
         let sides = [&a, &b].map(|p| Path { closed, ..p.clone() }.text());
         let mut o = Object { id: self.id(&base.id), rails: Some(sides), rungs, closed: closed.then_some(true), ..base.clone() };
         self.satin(&mut o, Settings::new("satin", set), m);
+        // Counted along the longer side here, and at a right angle to the stitches in the format.
+        let more = slanted(&steps(&a, &b));
+        if let Some(Size::Fixed(v) | Size::Auto { value: Some(v), .. }) = o.stitch.as_mut().and_then(|s| s.spacing_mm.as_mut()) {
+            *v = round(*v / more);
+        }
         o
     }
 
