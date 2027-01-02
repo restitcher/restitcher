@@ -15,9 +15,9 @@ Every design format below can be opened and saved, so you can go from any one to
 | [Ink/Stitch](https://inkstitch.org) | `.svg` | `font.json` | built in |
 | [ZigZag](https://github.com/simpsoka/zigzag) | `.svg` | `.ttf`, save only (outlines) | built in |
 | [Bold Bobbin](https://boldbobbin.com) | `.vemb` | `.bbf` | built in |
-| The one that saves `.rde` | `.rde` | | [free plugin](https://github.com/topics/restitcher-plugin) |
-| The one that saves `.be` | `.be` | | [free plugin](https://github.com/topics/restitcher-plugin) |
-| The one that saves `.eof` | `.eof`, not version 6 | | [free plugin](https://github.com/topics/restitcher-plugin), test version |
+| `.rde` files | `.rde` | | [free plugin](https://github.com/topics/restitcher-plugin) |
+| `.be` files | `.be` | | [free plugin](https://github.com/topics/restitcher-plugin) |
+| `.eof` files | `.eof`, not version 6 | | [free plugin](https://github.com/topics/restitcher-plugin), test version |
 
 - **Plugins need the app.** The browser version has the three built-in programs only.
 - **Machine files such as `.dst` and `.pes` are not supported.** They hold only stitches. Convert the design, open it in the other program and export the machine file there.
