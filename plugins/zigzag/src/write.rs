@@ -413,7 +413,7 @@ impl Element<'_> {
             // ZigZag counts a rung only where it crosses both rails, each farther along than the one before. One that ends on a rail is left out.
             let [a, b] = sides.as_slice() else { return Err(format!("{}: a satin without sides", o.id)) };
             let on_side = |p: Point, side: &[Point]| if touches(p, side) { p } else { at(along(p, side), side) };
-            let rungs = apart(rungs.iter().map(|r| on_rails(r, a, b)).map(|[p, q]| [on_side(p, a), on_side(q, b)]).collect(), &sides);
+            let rungs = apart(rungs.iter().map(|r| on_rails(r, a, b)).map(|[p, q]| [on_side(p, a), on_side(q, b)]).collect(), &sides, false);
             let rungs = if crossed(a, b) { between(rungs, a, b) } else { rungs };
             let drawn_across = rungs.iter().map(|r| {
                 let far = longer(r, 0.1);

@@ -19,7 +19,7 @@ fn svg(folder: &Path, body: &str) -> PathBuf {
 #[test]
 fn reads_shapes_and_settings() {
     let doc = plugin().read(&sample()).unwrap();
-    assert_eq!(doc.warnings, []);
+    assert_eq!(doc.warnings.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(), ["random-width"]); // the arch
     let o = doc.objects.unwrap();
     let ids: Vec<&str> = o.iter().map(|o| o.id.as_str()).collect();
     assert_eq!(ids, ["ring", "wave", "arch", "stroke-satin", "box", "box-2"]);
@@ -195,6 +195,57 @@ fn rungs_of_a_fan_move_apart() {
     let ends: Vec<f64> = again.iter().map(|r| r[1][0]).collect();
     assert!(again.len() == 3 && ends[0] == 10.0 && ends[2] < 19.9 && (0.1..0.3).contains(&(ends[2] - ends[1])), "{again:?}");
     assert!((again[2][0][0] - 30.0).abs() < 0.01, "{again:?}");
+}
+
+/// A satin whose stitches are as wide as chance has it: as wide as they are on average, and unchanged back in Ink/Stitch.
+#[test]
+fn a_ragged_edge_counts_as_wide_as_on_average() {
+    let d = tempfile::tempdir().unwrap();
+    let set = "inkstitch:satin_column=\"True\" inkstitch:pull_compensation_percent=\"-67 0\" inkstitch:random_width_increase_percent=\"34 0\" inkstitch:random_width_decrease_percent=\"0 -20\"";
+    let doc = plugin().read(&svg(d.path(), &format!("<path fill=\"none\" stroke=\"red\" {set} d=\"M 0,0 L 30,0 M 0,5 L 30,5\"/>"))).unwrap();
+    assert_eq!(doc.warnings.iter().map(|w| w.code.as_str()).collect::<Vec<_>>(), ["random-width"]);
+    let pull = |doc: &Document| doc.objects.as_ref().unwrap()[0].stitch.as_ref().unwrap().pull_percent;
+    assert_eq!(pull(&doc), Some([-50.0, 10.0]));
+    let file = d.path().join("b.svg");
+    plugin().write(&doc, &file).unwrap();
+    assert!(std::fs::read_to_string(&file).unwrap().contains("inkstitch:pull_compensation_percent=\"-67 0\""));
+    assert_eq!(pull(&plugin().read(&file).unwrap()), Some([-50.0, 10.0]));
+}
+
+/// Ink/Stitch 3.3 pairs the points of two rails without rungs one by one, also when one of them has more.
+#[test]
+fn rails_with_different_numbers_of_points_get_a_rung() {
+    let d = tempfile::tempdir().unwrap();
+    let rungs = |rails: [&str; 2]| {
+        let doc = plugin().read(&svg(d.path(), "<path fill=\"none\" stroke=\"red\" inkstitch:satin_column=\"True\" d=\"M 0,0 L 30,0 M 0,5 L 30,5\"/>")).unwrap();
+        let mut doc = Document { ..doc };
+        doc.objects.as_mut().unwrap()[0].rails = Some(rails.map(String::from));
+        let file = d.path().join("b.svg");
+        plugin().write(&doc, &file).unwrap();
+        plugin().read(&file).unwrap().objects.unwrap()[0].rungs.clone()
+    };
+    assert_eq!(rungs(["M 0,0 L 2,0 L 4,0 L 30,0", "M 0,5 L 15,5 L 30,5"]), [[[15.0, 0.0], [15.0, 5.0]]]);
+    assert!(rungs(["M 0,0 L 15,0 L 30,0", "M 0,5 L 15,5 L 30,5"]).is_empty());
+    // where the first side folds back in the middle, the rung goes beside the fold
+    assert_eq!(rungs(["M 0,0 L 16,0 L 16,1 L 14,1 L 14,2 L 30,2", "M 0,5 L 30,5"]), [[[15.6, 2.0], [18.0, 5.0]]]);
+}
+
+/// Ink/Stitch 3.3 sews across the whole shape when a rung is right at the end of a rail; 0.1 mm away from it, all is well.
+#[test]
+fn a_rung_at_the_end_of_a_rail_moves_away_from_it() {
+    let d = tempfile::tempdir().unwrap();
+    let written = |rung: &str| {
+        let body = format!("<path fill=\"none\" stroke=\"red\" inkstitch:satin_column=\"True\" d=\"M 0,0 L 30,0 M 0,5 L 30,5 M 15,0 L 15,5 {rung}\"/>");
+        let (doc, file) = (plugin().read(&svg(d.path(), &body)).unwrap(), d.path().join("b.svg"));
+        plugin().write(&doc, &file).unwrap();
+        let rungs = plugin().read(&file).unwrap().objects.unwrap()[0].rungs.clone();
+        rungs.into_iter().map(|r| r.map(|p| p[0])).collect::<Vec<_>>()
+    };
+    let near = |got: &[[f64; 2]], want: &[[f64; 2]]| got.len() == want.len() && got.iter().zip(want).all(|(g, w)| (0..2).all(|i| (g[i] - w[i]).abs() < 0.03));
+    let got = written("M 0,0 L 2,5");
+    assert!(near(&got, &[[0.12, 2.0], [15.0, 15.0]]), "{got:?}");
+    let got = written("M 30,0 L 27,5");
+    assert!(near(&got, &[[15.0, 15.0], [29.88, 27.0]]), "{got:?}");
 }
 
 #[test]
@@ -405,6 +456,39 @@ fn rungs_on_the_seam_of_a_ring_are_left_out() {
     let seam = "M 10,10 L 14,14";
     assert_eq!(count(&format!("{seam} M 30,10 L 26,14 M 30,30 L 26,26 {seam}")), (4, 2));
     assert_eq!(count(seam), (1, 1));
+}
+
+/// At the end of one rail and at the start of the other: Ink/Stitch would count every section one further on that rail. And one across a kink.
+#[test]
+fn rungs_out_of_step_are_left_out() {
+    let d = tempfile::tempdir().unwrap();
+    let written = |rails: [&str; 2], rungs: &[[[f64; 2]; 2]]| {
+        let mut doc = plugin().read(&svg(d.path(), &format!("<path d=\"{} {}\" style=\"fill:none;stroke:#000\" inkstitch:satin_column=\"true\"/>", rails[0], rails[1]))).unwrap();
+        let o = &mut doc.objects.as_mut().unwrap()[0];
+        (o.rails, o.rungs) = (Some(rails.map(String::from)), rungs.to_vec());
+        let out = d.path().join("out.svg");
+        plugin().write(&doc, &out).unwrap();
+        plugin().read(&out).unwrap().objects.unwrap()[0].rungs.len()
+    };
+    let ring = ["M 10,10 L 30,10 L 30,30 L 10,30 L 10,10.5", "M 14,14 L 26,14 L 26,26 L 14,26 L 14,14"];
+    let corners = [[[30.0, 10.0], [26.0, 14.0]], [[30.0, 30.0], [26.0, 26.0]]];
+    assert_eq!(written(ring, &[corners[0], corners[1], [[10.0, 11.0], [14.0, 14.0]]]), 2);
+    // the first rail goes back a little at its start
+    let kink = ["M 12,0 L 12,2 L 10,2 L 10,0.5 L 9,0.5 L 9,3 L 40,3", "M 11,10 L 40,10"];
+    assert_eq!(written(kink, &[[[10.0, 1.0], [11.5, 10.0]], [[20.0, 3.0], [20.0, 10.0]], [[30.0, 3.0], [30.0, 10.0]]]), 2);
+    // it starts nearly along the rung
+    let along = ["M 14.3,-47.41 L 13.66,-48.97 L 20,-52 L 22,-59.5", "M 14.36,-45.69 L 14.87,-45.83 L 23,-51 L 25.6,-61"];
+    assert_eq!(written(along, &[[[13.66, -48.97], [14.87, -45.83]], [[20.0, -52.0], [23.0, -51.0]]]), 1);
+    // teeth in the first rail, and its points belong to those of the second: the next place without any
+    let teeth = ["M 0,0 L 10,0 L 10.3,3 L 10.2,0 L 10.6,3 L 10.5,0 L 20,0 L 30,0", "M 0,9 L 10,9 L 11,9 L 12,9 L 13,9 L 14,9 L 20,9 L 30,9"];
+    assert_eq!(written(teeth, &[[[10.6, 3.0], [13.0, 9.0]]]), 1);
+    // it ends short of the first rail; then one in the middle, if the sides need any
+    assert_eq!(written(["M 0,0 L 30,0", "M 0,5 L 30,5"], &[[[8.0, 0.6], [8.0, 5.0]], [[20.0, 0.0], [20.0, 5.0]]]), 1);
+    // it goes through the tip of a fold
+    let fold = ["M 0,0 L 10,0 L 10,3 L 10.5,0 L 30,0", "M 0,9 L 30,9"];
+    assert_eq!(written(fold, &[[[10.0, 3.0], [10.0, 9.0]], [[20.0, 0.0], [20.0, 9.0]]]), 1);
+    // and rails against each other keep theirs
+    assert_eq!(written(["M 0,0 L 30,0", "M 30,5 L 0,5"], &[[[5.0, 0.0], [5.0, 5.0]], [[15.0, 0.0], [15.0, 5.0]], [[25.0, 0.0], [25.0, 5.0]]]), 3);
 }
 
 /// Ink/Stitch puts a design in the middle of the hoop, unless its "origin" symbol says where the middle is.

@@ -37,6 +37,8 @@ pub const PARALLEL: &str = "parallel";
 const SWAP: &str = "swap_satin_rails";
 /// Which sides run the other way than they are drawn. Read as sides that run that way.
 pub const REVERSE: &str = "reverse_rails";
+/// Each stitch gets wider and narrower by chance, up to this much on each side.
+pub const RANDOM: [&str; 2] = ["random_width_increase_percent", "random_width_decrease_percent"];
 pub const PATTERNS: [&str; 3] = ["running_stitch_length_mm", "bean_stitch_repeats", "repeats"];
 
 pub struct Reader<'a> {
@@ -233,6 +235,9 @@ impl<'a> Reader<'a> {
         if method == "ripple_stitch" && lines > 1 {
             self.once("ripple-taken-apart", Severity::Lost, "ripples between two or more lines became separate lines".into());
         }
+        if kind == ObjectKind::Satin && RANDOM.iter().any(|k| set.pair(k).is_some_and(|v| v != [0.0; 2])) {
+            self.once("random-width", Severity::Changed, "an edge that is ragged by chance is kept for Ink/Stitch only; other programs get an even one, as wide as it is on average".into());
+        }
         for key in PATTERNS {
             if set.0.get(key).is_some_and(|v| v.split_whitespace().count() > 1) {
                 self.once("pattern-simplified", Severity::Changed, format!("{key} changes along the line; that is kept for Ink/Stitch only"));
@@ -425,6 +430,18 @@ pub fn crossed(a: &[Point], b: &[Point]) -> bool {
 /// The `inkstitch:` attributes of one element. Defaults are the ones Ink/Stitch documents.
 struct Settings<'a>(HashMap<&'a str, &'a str>);
 
+/// One value for both sides, or two.
+fn pair(text: &str) -> Option<[f64; 2]> {
+    let v: Vec<f64> = text.split_whitespace().map(|v| v.parse().ok().filter(|v: &f64| v.is_finite())).collect::<Option<_>>()?;
+    Some([*v.first()?, *v.get(1).or(v.first())?])
+}
+
+/// How much wider a satin is on average, in percent, when every stitch is as wide as chance has it.
+pub fn by_chance<'a>(setting: impl Fn(&str) -> Option<&'a str>) -> [f64; 2] {
+    let [more, less] = RANDOM.map(|k| setting(k).and_then(pair).unwrap_or_default());
+    [0, 1].map(|i| (more[i] - less[i]) / 2.0)
+}
+
 impl Settings<'_> {
     fn text(&self, k: &str) -> Option<String> {
         self.0.get(k).map(|v| v.trim().to_string()).filter(|v| !v.is_empty())
@@ -441,10 +458,8 @@ impl Settings<'_> {
     fn num(&self, k: &str, default: f64) -> f64 {
         self.maybe(k).unwrap_or(default)
     }
-    /// One value for both sides, or two.
     fn pair(&self, k: &str) -> Option<[f64; 2]> {
-        let v: Vec<f64> = self.0.get(k)?.split_whitespace().map(|v| v.parse().ok()).collect::<Option<_>>()?;
-        Some([*v.first()?, *v.get(1).or(v.first())?])
+        pair(self.0.get(k)?)
     }
     fn pull(&self, s: &mut Stitch) {
         s.pull_mm = Some(self.pair("pull_compensation_mm").unwrap_or_default());
@@ -501,6 +516,8 @@ impl Settings<'_> {
             ..Default::default()
         };
         self.pull(&mut s);
+        let more = by_chance(|k| self.0.get(k).copied());
+        s.pull_percent = s.pull_percent.map(|p| [0, 1].map(|i| round(p[i] + more[i])));
         o.stitch = Some(s);
         let edge = self.num("contour_underlay_inset_mm", 0.4);
         let mut under = vec![];

@@ -268,8 +268,9 @@ pub fn at(mut far: f64, line: &[Point]) -> Point {
 }
 
 /// In a fan several rungs meet one rail at the same place. Ink/Stitch can't count the sections then and sews across the shape, so
-/// they move a little apart along that rail. 0.05 mm is not enough for it, 0.1 mm is. Rungs that don't meet stay as they are.
-pub fn apart(rungs: Vec<[Point; 2]>, rails: &[Vec<Point>]) -> Vec<[Point; 2]> {
+/// they move a little apart along that rail. 0.05 mm is not enough for it, 0.1 mm is. Rungs that don't meet stay as they are. One right at the
+/// end of a rail does the same there, so with `ends` it moves away from the end too.
+pub fn apart(rungs: Vec<[Point; 2]>, rails: &[Vec<Point>], ends: bool) -> Vec<[Point; 2]> {
     const GAP: f64 = 0.12;
     let [a, b] = rails else { return rungs };
     let (rails, full) = ([a, b], [length(a), length(b)]);
@@ -278,14 +279,19 @@ pub fn apart(rungs: Vec<[Point; 2]>, rails: &[Vec<Point>]) -> Vec<[Point; 2]> {
     }
     let mut far: Vec<[f64; 2]> = rungs.iter().map(|r| [along(r[0], a), along(r[1], b)]).collect();
     far.sort_by(|p, q| (p[0] / full[0] + p[1] / full[1]).total_cmp(&(q[0] / full[0] + q[1] / full[1])));
-    let crowded = [0, 1].map(|k| far.windows(2).any(|w| (w[1][k] - w[0][k]).abs() < 0.1));
+    let at_end = |k: usize| ends && far.iter().any(|f| f[k] < 0.1 || f[k] > full[k] - 0.1);
+    let crowded = [0, 1].map(|k| at_end(k) || far.windows(2).any(|w| (w[1][k] - w[0][k]).abs() < 0.1));
     if crowded == [false; 2] {
         return rungs;
     }
     // The first and last stitch run from end to end anyway.
     far.retain(|f| !(f[0] < GAP && f[1] < GAP || f[0] > full[0] - GAP && f[1] > full[1] - GAP));
     if far.is_empty() {
-        return rungs;
+        if !ends {
+            return rungs;
+        }
+        // Without any, some satins are sewn from point to point.
+        far.push(full.map(|f| f / 2.0));
     }
     let n = far.len();
     for k in [0, 1].into_iter().filter(|&k| crowded[k]) {
