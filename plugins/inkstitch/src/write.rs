@@ -1,7 +1,7 @@
 use plugin_common::column::column;
 use plugin_common::overlap::{gap, ground};
 use plugin_common::pairs::{lines, needed};
-use plugin_common::geometry::{along, at, frame, apart, length, longer, parse, round2, round, settled, touches, Matrix};
+use plugin_common::geometry::{along, at, frame, apart, length, longer, parse, round2, round, settled, touches, Matrix, Path};
 use crate::pinch::inset;
 use crate::read::{by_chance, crossed, INK, REVERSE, THINNEST, ORIGIN, PARALLEL, PATTERNS};
 use plugin_common::svg::{escape, INKSCAPE, SODIPODI, XLINK};
@@ -255,29 +255,29 @@ fn in_step(mut rungs: Vec<[Point; 2]>, rails: &[Vec<Point>]) -> Vec<[Point; 2]> 
     if kept.len() == rungs.len() { rungs } else { kept }
 }
 
-/// Does a rung cross each rail, and at one place only? One that ends short of a rail or only touches the tip of a fold can make Ink/Stitch 3.3 stop with an
-/// error, and then nothing of the design is sewn.
-fn once(r: &[Point; 2], rails: [&Vec<Point>; 2]) -> bool {
-    /// Files have rounded numbers, so it has to be true a little further to either side as well.
+/// How often a rung crosses a rail: as it is, and a little further to either side. Files have rounded numbers, so what only just crosses may not.
+fn meets(r: &[Point; 2], rail: &[Point]) -> [usize; 3] {
     const HAIR: f64 = 0.02;
-    // Right at the end of a rail, touching it is enough: it is moved a little from there.
-    let at_end = |k: usize| rails[k].first().into_iter().chain(rails[k].last()).any(|&e| length(&[r[k], e]) < 0.05);
     let long = length(r).max(1e-9);
     let aside = [(r[0][1] - r[1][1]) / long, (r[1][0] - r[0][0]) / long];
-    let lines = [0.0, -HAIR, HAIR].map(|by| longer(&r.map(|p| [0, 1].map(|i| p[i] + by * aside[i])), 0.1));
-    [0, 1].iter().all(|&k| {
-        let meets = |line: &Vec<Point>| match crossings(line, rails[k]) {
-            0 => at_end(k),
-            n => n == 1,
-        };
-        lines.iter().all(meets) && beside(&lines[0], rails[k]) < 0.3
-    })
+    [0.0, -HAIR, HAIR].map(|by| crossings(&longer(&r.map(|p| [0, 1].map(|i| p[i] + by * aside[i])), 0.1), rail))
 }
 
-/// The rung in the middle of two rails, or the next one to it that meets each of them once. In a sliver whose side folds back there may be none.
-fn middle(a: &Vec<Point>, b: &Vec<Point>) -> Option<[Point; 2]> {
+/// Does a rung cross each rail, and at one place only?
+fn once(r: &[Point; 2], rails: [&Vec<Point>; 2]) -> bool {
+    // Right at the end of a rail, touching it is enough: it is moved a little from there.
+    let at_end = |k: usize| rails[k].first().into_iter().chain(rails[k].last()).any(|&e| length(&[r[k], e]) < 0.05);
+    [0, 1].iter().all(|&k| meets(r, rails[k]).iter().all(|&n| n == 1 || n == 0 && at_end(k)) && beside(&longer(r, 0.1), rails[k]) < 0.3)
+}
+
+/// The rung in the middle of two rails, or the next one to it that does well in Ink/Stitch 3.3. There a single rung that misses a rail is taken for a rail itself,
+/// and a sliver without any rung can have no section left: either way it stops with an error, and nothing of the design is sewn.
+fn middle(a: &Vec<Point>, b: &Vec<Point>) -> [Point; 2] {
     let (l, m) = (length(a), length(b));
-    (0..9).flat_map(|k| [0.5 + 0.05 * f64::from(k), 0.5 - 0.05 * f64::from(k)]).map(|t| [at(l * t, a), at(m * t, b)]).find(|r| once(r, [a, b]))
+    let all: Vec<[Point; 2]> = (0..8).flat_map(|k| [0.5 + 0.05 * f64::from(k), 0.5 - 0.05 * f64::from(k)]).map(|t| [at(l * t, a), at(m * t, b)]).collect();
+    // Where the sides run nearly along the rung, a hair to the side is already past them: then the first one that crosses as it is, or else the one in the middle.
+    let crosses = |fits: fn([usize; 3]) -> bool| all.iter().find(|r| [a, b].iter().all(|rail| fits(meets(r, rail))));
+    all.iter().find(|r| once(r, [a, b])).or_else(|| crosses(|n| n == [1; 3])).or_else(|| crosses(|n| !n.contains(&0))).or_else(|| crosses(|n| n[0] == 1)).copied().unwrap_or(all[0])
 }
 
 /// How much of a rail lies right beside a rung.
@@ -448,11 +448,11 @@ impl Element<'_> {
             // Without rungs it sews from point to point, and with more points on one rail it leaves out the last of them: then the whole shape is askew.
             // One rung makes it walk evenly.
             let closed = a.closed && b.closed;
-            if lines(a, b, closed).is_none() || !needed(a, b, closed).is_empty() {
-                if let Some(rung) = middle(&a.points(), &b.points()) {
-                    given.push(rung);
-                    self.warn("rung-added", Severity::Changed, "a rung in the middle, so that Ink/Stitch spreads the stitches evenly");
-                }
+            // Where a side has the same point twice, the pairs can leave a sliver without any section, and then Ink/Stitch sews nothing at all.
+            let twice = |p: &Path| p.nodes().windows(2).any(|w| length(w) < 0.01);
+            if !o.rungs.is_empty() || twice(a) || twice(b) || lines(a, b, closed).is_none() || !needed(a, b, closed).is_empty() {
+                given.push(middle(&a.points(), &b.points()));
+                self.warn("rung-added", Severity::Changed, "a rung in the middle, so that Ink/Stitch spreads the stitches evenly");
             }
         }
         let rungs = settled(apart(given, &rails, true), &rails).into_iter().map(|r| {

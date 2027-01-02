@@ -3,6 +3,7 @@ Restitcher opens an embroidery design made in one program in another one, with s
 **New in 0.5.3**
 
 - **Satins no longer fan out in Ink/Stitch.** In designs from other programs, some were sewn askew, with long stitches right across the shape.
+- **A design with a tiny, folded satin could make Ink/Stitch stop with an error,** and then nothing was sewn. That is fixed.
 - **Opening Ink/Stitch files:** satins with a ragged, random edge keep their width. Other programs get an even edge, and Restitcher says so. Before, such letters
   came over much too thin.
 - **`.rde` and `.be` files (plugins):** satins come over with a truer spacing, and very thin stems stay satins. Update those two plugins too.

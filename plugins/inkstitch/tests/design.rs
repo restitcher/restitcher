@@ -491,6 +491,31 @@ fn rungs_out_of_step_are_left_out() {
     assert_eq!(written(["M 0,0 L 30,0", "M 30,5 L 0,5"], &[[[5.0, 0.0], [5.0, 5.0]], [[15.0, 0.0], [15.0, 5.0]], [[25.0, 0.0], [25.0, 5.0]]]), 3);
 }
 
+/// Slivers of real designs. With a rung through the tip of the fold, or without any, Ink/Stitch 3.3 stops with an error and sews nothing of the design.
+#[test]
+fn slivers_get_a_rung_that_crosses_both_sides() {
+    let d = tempfile::tempdir().unwrap();
+    let rung = |rails: [&str; 2], rung: &[[[f64; 2]; 2]]| {
+        let mut doc = plugin().read(&svg(d.path(), &format!("<path d=\"{} {}\" style=\"fill:none;stroke:#000\" inkstitch:satin_column=\"true\"/>", rails[0], rails[1]))).unwrap();
+        let o = &mut doc.objects.as_mut().unwrap()[0];
+        (o.rails, o.rungs) = (Some(rails.map(String::from)), rung.to_vec());
+        let out = d.path().join("out.svg");
+        plugin().write(&doc, &out).unwrap();
+        // reading makes up the rungs that a file doesn't have, so count what is written
+        let text = std::fs::read_to_string(&out).unwrap();
+        assert_eq!(text.split(" d=\"").nth(1).unwrap().split('"').next().unwrap().matches('M').count(), 3, "{text}");
+        let [r] = plugin().read(&out).unwrap().objects.unwrap()[0].rungs[..] else { panic!("not one rung") };
+        r
+    };
+    let fold = ["M 6.8,6.45 L 6.62,6.27 L 6.47,5.95 L 6.32,5.51 L 6.37,5.72 L 6.5,6.35 L 6.35,5.88 L 6.29,5.71 L 6.29,6.07", "M 7.68,8.43 L 7.34,8.73 L 7.04,8.9 L 6.75,8.99 L 6.61,9.04"];
+    let [p, _] = rung(fold, &[[[6.5, 6.35], [7.06, 9.0]]]);
+    assert!((p[0] - 6.5).hypot(p[1] - 6.35) > 0.04, "{p:?}");
+    // the second side starts on the first one
+    let touching = ["M 36.7016,1.3311 L 36.7016,1.3311 L 35.8617,2.3039 L 35.8017,2.4012", "M 35.8617,2.3039 L 35.3218,3.5684 L 35.3218,3.5684 L 35.3218,3.5684"];
+    rung(touching, &[[[36.7016, 1.3311], [35.3218, 3.5684]]]);
+    rung(touching, &[]);
+}
+
 /// Ink/Stitch puts a design in the middle of the hoop, unless its "origin" symbol says where the middle is.
 #[test]
 fn the_origin_says_where_the_design_is_on_the_hoop() {
