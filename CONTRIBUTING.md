@@ -37,4 +37,25 @@ has to install anything extra to use it, and pass [the bar for plugins](docs/PLU
 - **Secret keys.** We never include one, or say where to get one. If a format needs a key, you bring your own: the plugin takes it with
   `--key-file FILE`, and without it stops and says so.
 
+## Where things are
+
+- `crates/format`: the [intent format](docs/FORMAT.md), its schema and checks
+- `crates/core`: runs plugins and makes the report; knows no embroidery program
+- `crates/cli`: the `restitcher` command
+- `crates/app`: the window, on top of the same core
+- `crates/update`: looks for new versions and puts them in place
+- `crates/web`, `web`: the same window as a web page, with the three plugins built in. A design stays in the browser
+- `crates/common`: what the plugins share
+- `crates/sew`: makes stitches from shapes and settings, for formats that keep the stitches in the file
+- `reports`: the inbox for problem reports
+- `plugins/inkstitch`, `plugins/zigzag`, `plugins/vemb`: the plugins in the download, separate programs like all others
+
+## Make a release
+
+Change the version in `Cargo.toml`, run `cargo check`, write `.github/release-notes.md`, commit, push the tag `vVERSION`. It becomes a draft; add the macOS download, built on a Mac, then read it over and publish.
+Apps in use hear of it when the release also has `updates.json` and `updates.json.sig`: the newest versions with their sizes and SHA-256, signed with a key
+that isn't in this repository. `crates/update` says what it holds, and `cargo run -p restitcher-update --example updates -- check LIST FOLDER` whether the
+app would take it.
+The same tag puts the web page online if GitHub Pages is switched on.
+
 By contributing you agree that your work is under the project's terms: [MIT](LICENSE-MIT) or [Apache 2.0](LICENSE-APACHE), at the user's choice.
