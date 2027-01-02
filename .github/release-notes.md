@@ -1,10 +1,17 @@
 Restitcher opens an embroidery design made in one program in another one, with satins, fills, settings and sewing order still editable.
 
+**New in 0.5.2**
+
+- **Designs sew closer to the original in ZigZag and Bold Bobbin.** Most satins now get the amount of thread they should, and settings such as spacing, pull and
+  underlay are converted to what each program really does with them.
+- **Bold Bobbin:** far fewer loose threads between shapes. The thread is cut where it would show.
+- **Opening Ink/Stitch and Bold Bobbin files:** settings come along truer.
+- Still on the list: some very small satins get too little thread. Cross stitch and decorative stitches become plain ones; Restitcher says so when it does that.
+- Your plugins stay as they are. **You have 0.5.0 or newer?** Press the update button in the app. **An older version?** Download this one by hand once.
+
 **New in 0.5.1**
 
 - **Mac: a click in the window where you choose a file or a place to save could close the app.** It doesn't any more. Every version before this one has it.
-- Nothing else in the app changed, and your plugins stay as they are.
-- **You have 0.5.0?** Press the update button in the app. **An older version?** Download this one by hand once; from here on it is one button.
 
 **New in 0.5.0**
 
