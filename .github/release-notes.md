@@ -1,12 +1,19 @@
 Restitcher opens an embroidery design made in one program in another one, with satins, fills, settings and sewing order still editable.
 
+**New in 0.5.3**
+
+- **Satins no longer fan out in Ink/Stitch.** In designs from other programs, some were sewn askew, with long stitches right across the shape.
+- **Opening Ink/Stitch files:** satins with a ragged, random edge keep their width. Other programs get an even edge, and Restitcher says so. Before, such letters
+  came over much too thin.
+- **`.rde` and `.be` files (plugins):** satins come over with a truer spacing, and very thin stems stay satins. Update those two plugins too.
+- Cross stitch, tartan and decorative stitches still become plain ones; Restitcher says so when it does that.
+
 **New in 0.5.2**
 
 - **Designs sew closer to the original in ZigZag and Bold Bobbin.** Most satins now get the amount of thread they should, and settings such as spacing, pull and
   underlay are converted to what each program really does with them.
 - **Bold Bobbin:** far fewer loose threads between shapes. The thread is cut where it would show.
 - **Opening Ink/Stitch and Bold Bobbin files:** settings come along truer.
-- Still on the list: some very small satins get too little thread. Cross stitch and decorative stitches become plain ones; Restitcher says so when it does that.
 - Your plugins stay as they are. **You have 0.5.0 or newer?** Press the update button in the app. **An older version?** Download this one by hand once.
 
 **New in 0.5.1**
